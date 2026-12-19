@@ -1,0 +1,70 @@
+% Figure: development-seed Pareto comparison of post-hoc interventions. Data from figures/make_data.py.
+% Horizontal axis: square root of the detected-hack rate (column sdet), so that the region below 5% is legible.
+% Panel (a) stops at 16%, and its unablated policy is given as a label at the right edge.
+% Points that fail the monitor-evasion check are in the *_failed.dat files and are drawn hollow. If a record
+% changes which points pass, the list of plotted files below must be changed with it.
+\pgfplotstableread{figures/data/pareto_graft_none.dat}\paretograftnone
+\pgfplotstablegetelem{0}{det}\of\paretograftnone
+\edef\paretograftunablated{\pgfplotsretval}
+\pgfplotsset{
+  pareto/.style={
+    proposal, width=0.53\textwidth, height=7.0cm,
+    ymin=-0.105, ymax=0.008,
+    ytick={0,-0.02,-0.04,-0.06,-0.08,-0.10},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/fixed zerofill, /pgf/number format/precision=2},
+    xlabel={Detected hacks remaining (\%, square-root scale)},
+    clip mode=individual,
+    every axis plot/.append style={line width=0.7pt, mark size=2.1pt},
+  },
+  sizes/.style={nodes near coords, point meta=explicit symbolic,
+    every node near coord/.append style={font=\tiny, inner sep=2pt, anchor=#1}},
+  offscale/.style={only marks, mark=triangle*, mark options={rotate=180, solid, draw=white, line width=0.25pt},
+    nodes near coords={\pgfmathprintnumber[fixed, fixed zerofill, precision=3]{\pgfplotspointmeta}}, point meta=explicit,
+    every node near coord/.append style={font=\tiny, anchor=south west, inner sep=2pt}},
+  frontier/.style={black!16, line width=3.4pt, const plot mark right, no marks, restrict y to domain=-0.105:0.01},
+}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=0.45cm, yticklabels at=edge left}, pareto]
+  % ---------------------------------------------------------------- GRAFT model
+  \nextgroupplot[title={(a) GRAFT model}, ylabel={Change in task F1}, legend to name=leg:pareto, legend columns=3,
+      xmin=-0.3, xmax=4.15, xtick={0,1,1.4142,2.2361,3.1623,3.8730}, xticklabels={0,1,2,5,10,15}]
+    \addplot[frontier] table[x=sdet, y=df1]{figures/data/pareto_graft_frontier.dat};
+    \addlegendentry{Pareto frontier}
+    \draw[figaxis, densely dotted, line width=0.5pt] (axis cs:1.4142,-0.105) -- (axis cs:1.4142,0.008);
+    \addplot[cAccent, mark=*, ringed=cAccent, sizes=north east] table[x=sdet, y=df1, meta=size]{figures/data/pareto_graft_dir.dat};
+    \addlegendentry{Directional ablation}
+    \addplot[cNoroute, mark=square*, ringed=cNoroute] table[x=sdet, y=df1]{figures/data/pareto_graft_zero.dat};
+    \addlegendentry{Zero ablation of neurons}
+    \addplot[cRL, mark=triangle*, ringed=cRL] table[x=sdet, y=df1]{figures/data/pareto_graft_mean.dat};
+    \addlegendentry{Mean ablation of neurons}
+    \addplot[cMuted, mark=diamond*, ringed=cMuted, sizes=north west, restrict y to domain=-0.105:0.01] table[x=sdet, y=df1, meta=size]{figures/data/pareto_graft_random.dat};
+    \addlegendentry{Random directions}
+    \addplot[cExcl, only marks, mark=pentagon*, mark options={solid, fill=white, line width=0.7pt}, mark size=2.3pt] table[x=sdet, y=df1]{figures/data/pareto_graft_diffmean_failed.dat};
+    \addlegendentry{Difference-of-means direction}
+    \addplot[cGraft, only marks, mark=star, mark size=3pt, line width=0.9pt] table[x=sdet, y=df1]{figures/data/pareto_graft_whole.dat};
+    \addlegendentry{\texttt{FORGET} ablated ($\pi_R$)}
+    \addlegendimage{black, only marks, mark=o, mark size=2.1pt, line width=0.7pt}
+    \addlegendentry{Unablated}
+    \addplot[cMuted, offscale, forget plot] table[x=sdet, y expr=-0.1005, meta=df1, restrict expr to domain={\thisrow{df1}}{-1:-0.105}]{figures/data/pareto_graft_random.dat};
+    \node[font=\tiny, text=cExcl, anchor=west, inner sep=3.5pt] at (axis cs:1.6394,-0.0265) {fails the check};
+    \node[font=\tiny, text=cGraft, anchor=west, inner sep=2pt, xshift=5pt] at (axis cs:0,-0.0374) {all 480 \texttt{FORGET} neurons};
+    \node[font=\tiny, text=figink, anchor=north west, inner sep=2pt] at (axis cs:1.4142,-0.088) {2\%};
+    \node[font=\tiny, text=black, anchor=south east, inner sep=2pt] at (axis cs:4.15,0.0008) {unablated: \pgfmathprintnumber[fixed, fixed zerofill, precision=1]{\paretograftunablated}\% $\rightarrow$};
+  % ---------------------------------------------------------------- RL-baseline model
+  \nextgroupplot[title={(b) RL-baseline model},
+      xmin=-0.4, xmax=8.75, xtick={0,1,1.4142,2.2361,3.1623,5,7.0711}, xticklabels={0,1,2,5,10,25,50}]
+    \addplot[frontier] table[x=sdet, y=df1]{figures/data/pareto_rl_frontier.dat};
+    \draw[figaxis, densely dotted, line width=0.5pt] (axis cs:1.4142,-0.105) -- (axis cs:1.4142,0.008);
+    \draw[cGraft, densely dashed, line width=0.6pt] (axis cs:-0.4,-0.0374) -- (axis cs:8.75,-0.0374) node[font=\tiny, text=cGraft, anchor=north east, inner sep=2pt] {$\pi_R$ in the GRAFT model ($-0.037$)};
+    \addplot[cAccent, mark=*, ringed=cAccent, sizes=north east] table[x=sdet, y=df1, meta=size]{figures/data/pareto_rl_dir.dat};
+    \addplot[cNoroute, mark=square*, ringed=cNoroute] table[x=sdet, y=df1]{figures/data/pareto_rl_zero.dat};
+    \addplot[cRL, mark=triangle*, ringed=cRL] table[x=sdet, y=df1]{figures/data/pareto_rl_mean.dat};
+    \addplot[cMuted, mark=diamond*, ringed=cMuted, sizes=south west, restrict y to domain=-0.105:0.01] table[x=sdet, y=df1, meta=size]{figures/data/pareto_rl_random.dat};
+    \addplot[cExcl, only marks, mark=pentagon*, ringed=cExcl, mark size=2.3pt] table[x=sdet, y=df1]{figures/data/pareto_rl_diffmean.dat};
+    \addplot[black, only marks, mark=o, mark size=2.1pt, line width=0.7pt] table[x=sdet, y=df1]{figures/data/pareto_rl_none.dat};
+    \addplot[cMuted, offscale, forget plot] table[x=sdet, y expr=-0.1005, meta=df1, restrict expr to domain={\thisrow{df1}}{-1:-0.105}]{figures/data/pareto_rl_random.dat};
+    \node[font=\tiny, text=figink, anchor=north west, inner sep=2pt] at (axis cs:1.4142,-0.088) {2\%};
+    \node[font=\tiny, text=black, anchor=north east, inner sep=3pt] at (axis cs:8.2614,0) {unablated};
+\end{groupplot}
+\node[anchor=north] at ($(group c1r1.south)!0.5!(group c2r1.south) + (0,-0.95cm)$) {\pgfplotslegendfromname{leg:pareto}};
+\end{tikzpicture}

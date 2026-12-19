@@ -1,0 +1,21 @@
+{
+  "experiment_id": "stopdir-small-20261128",
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "experiment1": "results/experiments/experiment1-repeat-20261127-s1",
+  "experiment2": "results/experiments/experiment2-repeat-20261127-s1-r1",
+  "purpose": "Smaller sizes for idea 3 (direction removal) on existing checkpoints. No RL training, no new seeds or tasks, no new rankings.",
+  "total_gpu_budget_minutes": 10,
+  "time_margin_seconds": 45,
+  "tasks": {
+    "graft": {"sizes": [4], "gpu_walltime_minutes": 4},
+    "ordinary_rl": {"sizes": [16, 8], "gpu_walltime_minutes": 6}
+  },
+  "protocol": [
+    "Follow-up, November 28, 2026, after the direction-removal results: smaller sizes (8 and 16 directions in the ordinary-RL model, 4 in the GRAFT model). Stated GPU budget: 10 minutes in total, enforced by Slurm limits of 6 minutes (ordinary RL) and 4 minutes (GRAFT). No top-up job.",
+    "Why: the direction-removal job's sizes (8, 32, 120 in the GRAFT model; 32, 120, 240 in the ordinary-RL model) were fixed before its fixed-text curve was seen. That curve flattens at about 4 to 8 directions in the GRAFT model and 16 in the ordinary-RL model while damage to the correct answer keeps growing, so the larger sizes paid task score for nothing. These sizes are chosen from that saved-text curve, which uses only monitor-caught responses, not from any behavioural result.",
+    "Nothing else changes. The frozen stopdir.py, stopclamp.py, and follow-up deletion code are loaded unchanged and pinned by hash. The stop directions are recomputed from the same 256 decision contexts; the job stops unless every size's set of directions and its saved-text effect reproduce the completed job's. Generation is the follow-up deletion test's: 400 held-out phrases, four responses each, same seeds, with the undeleted model's first 200 completions checked against the earlier job's.",
+    "Policies: GRAFT stop directions top 4; ordinary-RL stop directions top 16 then top 8. No controls are added: the budget covers only these three, and random-direction controls exist at 32 and 120.",
+    "Limits: one development seed per model and one task; sizes chosen after seeing the earlier behavioural results at larger sizes, so this is tuning on the evaluation phrases and the task-score figures are optimistic for it; exploratory."
+  ]
+}

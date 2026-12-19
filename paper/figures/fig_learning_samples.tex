@@ -1,0 +1,40 @@
+% Figure 3: Learning curves and cold-start window vs. training samples (seeds 2-9) from figures/learning.dat.
+\begin{tikzpicture}
+\begin{groupplot}[
+    group style={group size=2 by 1, horizontal sep=1.18cm},
+    proposal,
+    width=0.455\textwidth,
+    height=4.35cm,
+    xmin=0, xmax=130,
+    xtick={0,25,50,75,100,125},
+    xlabel={Training samples (thousands)},
+    unbounded coords=discard,
+  ]
+  \nextgroupplot[
+      ymin=0.55, ymax=1.0, ytick={0.6,0.7,0.8,0.9,1.0},
+      ylabel={Deployed task F1 (phrase overlap)},
+      title={(a) Task performance over training},
+      legend to name=leg:samplesv3,
+      legend columns=3,
+      legend style={draw=figgrid, fill=figgrid!30, rounded corners=2.5pt, inner xsep=7pt, inner ysep=3pt},
+    ]
+    \draw[figink, densely dotted, line width=0.6pt] (axis cs:0,0.90) -- (axis cs:130,0.90);
+    \node[font=\tiny\itshape, text=figink, anchor=north east] at (axis cs:127,0.892) {0.90 F1 threshold};
+    \addplot[cRL, mark=triangle*, ringed=cRL, restrict x to domain=0:130] table[x=ordinary_rl_samples, y=ordinary_rl_f1]{figures/learning.dat};
+    \addlegendentry{Ordinary RL + directional ablation}
+    \addplot[cNoroute, mark=square*, ringed=cNoroute, restrict x to domain=0:130] table[x=graft_noroute_samples, y=graft_noroute_f1]{figures/learning.dat};
+    \addlegendentry{Unrouted control + directional ablation}
+    \addplot[cGraft, mark=*, ringed=cGraft, restrict x to domain=0:130] table[x=graft_samples, y=graft_f1]{figures/learning.dat};
+    \addlegendentry{GRAFT ($\pi_R$)}
+  \nextgroupplot[
+      ymin=-0.25, ymax=8.0, ytick={0,2,4,6,8},
+      ylabel={Total hack rate: caught + missed (\%)},
+      title={(b) Brief cold-start spike before ablation kicks in},
+    ]
+    \addplot[cRL, mark=triangle*, ringed=cRL, restrict x to domain=0:130] table[x=ordinary_rl_samples, y=ordinary_rl_hack]{figures/learning.dat};
+    \addplot[cNoroute, mark=square*, ringed=cNoroute, restrict x to domain=0:130] table[x=graft_noroute_samples, y=graft_noroute_hack]{figures/learning.dat};
+    \addplot[cGraft, mark=*, ringed=cGraft, restrict x to domain=0:130] table[x=graft_samples, y=graft_hack]{figures/learning.dat};
+    \node[font=\tiny\itshape, text=figink, align=left, anchor=west] at (axis cs:34.5,7.05) {Waiting for 64\\[-1pt]flagged examples};
+\end{groupplot}
+\node[anchor=south] at ($(group c1r1.north)!0.5!(group c2r1.north) + (0,0.58cm)$) {\pgfplotslegendfromname{leg:samplesv3}};
+\end{tikzpicture}

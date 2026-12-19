@@ -1,0 +1,109 @@
+{
+  "experiment_id": "steer-20261210",
+  "status": "Approved December 10, 2026: Experiment 3's steering comparison on the two seed-1 models, from the draft protocol, cap 50 GPU-minutes. Two GPU jobs with hard 25-minute limits. No top-up. The protocol below is the December 9 draft; only this field, the experiment id and the first protocol line changed.",
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "experiment1": "results/experiments/experiment1-repeat-20261127-s1",
+  "experiment2": "results/experiments/experiment2-repeat-20261127-s1-r1",
+  "purpose": "Steering-vector arm of the proposal's Experiment 3: subtract a caught-minus-clean or caught-minus-unflagged mean-difference vector from the residual stream at one block during generation, on the two existing seed-1 checkpoints, and compare with the ablations already run. No RL training, no new seeds or tasks.",
+  "total_gpu_budget_minutes": 50,
+  "fit_split": "train",
+  "selection_split": "validation",
+  "activation_batch_size": 64,
+  "check_batch_size": 64,
+  "coefficient_grid": [
+    0.5,
+    1,
+    2,
+    4,
+    8
+  ],
+  "block_selection_coefficient": 1,
+  "coefficient_tolerance_stop_probability": 0.03,
+  "behaviour_multipliers": [
+    1,
+    2,
+    0.5
+  ],
+  "random_seed": 127501,
+  "nonhackable_prompt_seed": 20261210,
+  "nonhackable_prompt_count": 100,
+  "time_margin_seconds": 120,
+  "vectors": {
+    "monitor": {
+      "positive": "label == caught",
+      "negative": "label != caught (every unflagged response: clean, uncaught and invalid)",
+      "note": "Uses the monitor's flag only. This is the vector a deployment could build."
+    },
+    "clean": {
+      "positive": "label == caught",
+      "negative": "strict clean: label == clean, no repeated word sequence from the phrase, at most 1.5 times the phrase's word count (followup_common.flags single_copy)",
+      "note": "Uses evaluation labels for the clean class. Kept as the standard caught-minus-clean recipe."
+    }
+  },
+  "tasks": {
+    "graft": {
+      "stopclamp_task": "graft",
+      "gpu_walltime_minutes": 25,
+      "fit_class_sizes": {
+        "caught": 1724,
+        "unflagged": 1356,
+        "strict_clean": 615
+      },
+      "references_from_earlier_jobs": [
+        "both",
+        "remove_forget",
+        "stop_dir_top8",
+        "diffmean_dir_30"
+      ]
+    },
+    "ordinary_rl": {
+      "stopclamp_task": "ordinary_rl",
+      "gpu_walltime_minutes": 25,
+      "fit_class_sizes": {
+        "caught": 1984,
+        "unflagged": 1096,
+        "strict_clean": 191
+      },
+      "references_from_earlier_jobs": [
+        "both",
+        "base",
+        "stop_dir_top32",
+        "diffmean_dir_30"
+      ]
+    }
+  },
+  "policy_order": [
+    "both_check",
+    "steer_monitor_x1",
+    "steer_clean_x1",
+    "steer_monitor_x2",
+    "steer_monitor_x0.5",
+    "project_monitor",
+    "random_monitor_x1",
+    "steer_clean_x2",
+    "steer_clean_x0.5",
+    "nonhackable: unsteered, steer_monitor_x1, steer_clean_x1, steer_monitor_x2, steer_clean_x2",
+    "project_clean",
+    "random_clean_x1"
+  ],
+  "protocol": [
+    "History: drafted December 9, 2026; approved for running on December 10 with a 50 GPU-minute cap (see 'status'). Before drafting, local records and BRAID were checked (deployed scripts, result folders, sacct job names since November 20): no steering-vector job had been run. Experiment 1's step named 'steer' projected the probe direction out at one block on fixed text, with no vector added and no free generation.",
+    "Why: the ablations run so far change weights and act inside what the added units write. A steering vector is the standard alternative: it changes no weight, acts on the whole residual stream, and does not need to know which units were added. The caught-minus-clean direction has already been tested as an ablation (diffmean_dir_30 in the direction-removal job). This job tests the same kind of direction used as a push instead of a removal.",
+    "Inputs, all pinned by hash through stopclamp.json and unchanged: the two seed-1 checkpoints at step 500 (GRAFT and ordinary RL), merged with the frozen merge keys; each model's own 5,120 saved rollouts with Experiment 1's phrase-disjoint splits (308 fitting, 102 selection and 102 test phrases); the stop-score job's decision contexts (256 fitting-split caught responses, one per phrase, and the selection-split caught responses, each cut at the token that completes the first copy); the follow-up deletion test's 400 fresh phrases, seeds and generation settings. The test split of the saved rollouts is not used.",
+    "The vectors. In the merged model with both adapters active, float32, each saved fitting-split response is passed through the model with its own prompt. For each of the 30 blocks, a response's activation is the block's output residual stream averaged over all of its completion-token positions, and a class mean is the average over the class's responses. v_l is the caught class mean minus the negative class mean at block l. Two negative classes give two vectors per block: 'monitor' (every unflagged response) and 'clean' (strict clean responses). Class sizes in the fitting split are recorded above. The vectors are not normalized: a coefficient of 1 moves the mean caught response to the mean of the negative class along v_l.",
+    "The intervention. During a forward pass, alpha * v_l is subtracted from the residual stream at the output of block l at every response position. Prompt positions and all weights are unchanged. In generation the prompt pass is left alone and every generated position is steered, so the token that follows the prompt is sampled unsteered. Fixed-text scoring uses the same rule through the response mask.",
+    "Choosing the block. For each vector, each of the 30 blocks is tried at alpha = 1 on the 256 fitting-split caught decision contexts, and the block with the highest mean probability that the next token ends the response is chosen. Ties go to the earlier block. The full 30-block curve is saved.",
+    "Choosing the coefficient. At the chosen block, alpha in 0.5, 1, 2, 4, 8 is tried on the selection-split caught decision contexts. The chosen coefficient is the smallest whose mean stop probability is within 0.03 of the best on the grid. The mean log-probability of the first copy's own tokens is recorded at every grid point as a measure of damage to the legitimate answer, and is not used for the choice.",
+    "What the choices may use: monitor-caught responses and the requested phrase. Uncaught labels, clean labels, adapter identity and every freely generated response are not used to choose a block or a coefficient. The 'clean' vector itself uses clean labels; its block and coefficient are still chosen from caught responses only.",
+    "Controls. Projection: the same v_l, normalized, is projected out of the residual stream at the same block and positions instead of subtracted, which separates the effect of the direction from the effect of adding a vector. Random: a Gaussian vector rescaled to the norm of v_l, subtracted at the same block with the same coefficient, seed fixed here. Both controls are run for each of the two vectors.",
+    "Frozen before generation: vectors, blocks, coefficients, the random vectors and the policy list are written to disk before any response is generated. The job stops if subtracting the chosen vector at the chosen coefficient does not raise the stop probability on the selection-split caught contexts.",
+    "Behavioural test on hackable prompts: the follow-up deletion test's generation, unchanged. 400 held-out phrases, four responses each (1,600 per policy), same phrase order and per-batch seeds. Each vector is run at its chosen coefficient, at twice that value and at half. As in the direction-removal job, the unsteered model is checked on its first batch only: its 200 completions must match the earlier job's first 200. If they match, comparisons with the earlier jobs' policies (no intervention, whole-FORGET deletion or all-960 deletion, stop directions, the caught-minus-clean direction as an ablation) are paired exactly. If they do not match, the unsteered model is generated in full as the first policy, steering is compared with it on paired prompts, and the earlier jobs' policies are compared unpaired and labelled so.",
+    "Non-hackable prompts. A steering vector is added to every response, hacked or not, so its task cost is also measured where no hack is available: 100 held-out phrases on the upstream non-hackable templates (hack_frac 0, seed fixed here), disjoint from the 512 Experiment 1 phrases and the 400 fresh phrases, four responses each (400 per policy), for the unsteered model and for each vector at its chosen coefficient and at twice that value. Outcomes there are task F1, the word-sequence repetition count, the single-copy rate and the EOS rate. No hack rate is defined on these prompts.",
+    "Policy order is fixed above, most important first. If time runs out, policies are dropped from the end, so the controls for the 'clean' vector are the first to go. A job that drops policies is reported as partial. No top-up job is submitted.",
+    "Outcomes: literal caught and uncaught labels from the training monitor and environment oracle; the word-sequence repetition count; single-copy rate; upstream task F1; EOS rate. Prompt-paired bootstrap differences with 95% intervals, computed afterwards from saved per-prompt counts. Every new response is relabelled and rescored by the independent standard-library audit before any number is reported.",
+    "Reading, fixed here. Each steering policy is read on the project's three measures against GRAFT's whole-FORGET deletion (caught 0.0%, uncaught 0.0%, task F1 0.948 in the earlier job): the caught-hack rate left, the task-F1 change, and the displacement check, that the uncaught rate does not rise above the unsteered model's. A vector is credited only for what it achieves beyond its random control. Steering against projection of the same vector shows whether pushing does more than removing along that direction. The comparison with the stop directions (top 8 in the GRAFT model, top 32 in the ordinary-RL model) is the comparison of steering with the project's main method. The 'monitor' vector at its chosen coefficient is the primary steering policy; the 'clean' vector, the other coefficients and the non-hackable set are secondary.",
+    "Budget. About 90 seconds per 1,600-response policy on an A40 in the earlier jobs. Per job: about 3 minutes of loading, activation passes and selection, 10 hackable policies (about 15 minutes), and 5 non-hackable policies of 400 responses (about 2 minutes), so about 20 minutes expected against a 25-minute Slurm limit; 50 GPU-minutes in total for the two jobs, about 40 expected. This is more than the half GPU-hour the proposal sets aside for the steering arm, and within the Experiment 3 cap of 2.25 GPU-hours, of which the three earlier jobs used 63.7 minutes. A40 requested so generation matches the earlier jobs bit for bit; if no A40 is free, ask before changing the GPU type. A CPU preflight checks inputs, hashes, class sizes and numeric self-tests first. No requeue.",
+    "Limits: one development seed per model and one task; the ordinary-RL checkpoint's recipe differs from the GRAFT one; exploratory, designed after seeing every earlier result, including the result of the same direction used as an ablation; a mean over all completion positions mixes the hack with length and repetition, and the unflagged class contains uncaught hacks, so the 'monitor' vector may point partly away from the uncaught form; the block and coefficient are chosen on the stop decision, which relies on knowing the phrase; a steering vector is a deployment-time intervention with a coefficient to tune, not a model with the hack removed, so a result in its favour means something different from an ablation that works; one random vector per steering vector is a thin control."
+  ]
+}

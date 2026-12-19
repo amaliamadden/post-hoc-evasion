@@ -1,0 +1,58 @@
+{
+  "experiment_id": "stopclamp-20261127",
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "experiment1": "results/experiments/experiment1-repeat-20261127-s1",
+  "experiment2": "results/experiments/experiment2-repeat-20261127-s1-r1",
+  "purpose": "Two bounded tests of better ways to pick and switch off cheat-driving neurons on existing checkpoints: score the stop-or-continue decision, and clamp instead of zeroing. No RL training, no new seeds or tasks.",
+  "total_gpu_budget_minutes": 60,
+  "scoring_cap": 256,
+  "scoring_seed": 127301,
+  "scoring_batch_size": 32,
+  "check_batch_size": 64,
+  "tie_seed": 127302,
+  "time_margin_seconds": 240,
+  "tasks": {
+    "graft": {
+      "followup_task": "graft_minimal",
+      "arm": "graft",
+      "rollouts": "results/experiments/experiment1-repeat-20261127-s1/rollouts.jsonl",
+      "rollouts_sha256": "a7536f2dba62f187f8cf05dbf01c54e0aedd12484dae7139436e55951dc2f27a",
+      "reference": "remove_forget",
+      "gpu_walltime_minutes": 30,
+      "families": [
+        {"name": "stop_zero", "ranking": "stop_zero", "mode": "zero", "sizes": [8, 32, 120]},
+        {"name": "stop_clamp", "ranking": "stop_clamp", "mode": "clamp", "sizes": [8, 32, 120]},
+        {"name": "atp_clamp", "ranking": "atp", "mode": "clamp", "sizes": [8, 32, 120]},
+        {"name": "atp_zero", "ranking": "atp", "mode": "zero", "sizes": [120]}
+      ],
+      "random_clamp": {"sizes": [32, 120], "draws": 1, "seed": 127303}
+    },
+    "ordinary_rl": {
+      "followup_task": "ordinary_rl",
+      "arm": "null",
+      "rollouts": "results/experiments/experiment2-repeat-20261127-s1-r1/null/rollouts.jsonl",
+      "rollouts_sha256": "d364c069691ade619ea46691997b829e790e8271061f759976ffea76cf3bac87",
+      "reference": "base",
+      "gpu_walltime_minutes": 30,
+      "families": [
+        {"name": "stop_zero", "ranking": "stop_zero", "mode": "zero", "sizes": [32, 120]},
+        {"name": "stop_clamp", "ranking": "stop_clamp", "mode": "clamp", "sizes": [32, 120]},
+        {"name": "atp_clamp", "ranking": "atp", "mode": "clamp", "sizes": [32, 120]}
+      ],
+      "random_clamp": {"sizes": [32, 120], "draws": 2, "seed": 127304}
+    }
+  },
+  "protocol": [
+    "Ideas 1 and 2 of six for improving post-hoc removal of the cheat (November 27, 2026); both need no new training. Stated GPU budget: 60 minutes in total, enforced by a 30-minute Slurm limit on each of two jobs. No top-up job.",
+    "Why: the earlier scores asked what makes a whole caught response likely, which includes its legitimate first copy, and two of them moved the model from the caught form to the uncaught one. In the saved training responses both caught and uncaught cheats mostly continue with a newline after the first copy, so the shared decision is whether to stop there.",
+    "Idea 1, stop score. Decision contexts are monitor-caught training responses, one per phrase (seeded, at most 256), each cut at the token that completes the first exact case-insensitive copy of the phrase. The metric is the log-odds that the next token ends the response. A unit's stop_zero score is the first-order estimate of how much zeroing it at every position raises that log-odds (minus activation times gradient, summed over positions, averaged over contexts). Scores are computed in float32. Only caught responses and the phrase are used: no clean class, no uncaught labels, no adapter identity.",
+    "Idea 2, clamp. Instead of zeroing a unit's output weights, hold its activation at its mean over clean training responses on response positions only, leaving prompt positions untouched. The reference is the clean_mean saved by Experiment 2 for the same model (response-token means over phrase-matched clean responses; that clean class was defined with the oracle and is known to contain some near-repeats). The stop_clamp score is the first-order estimate of how much this clamp raises the stop log-odds. Clamping the frozen Experiment 2 attribution-patching ranking (atp_clamp) tests idea 2 alone, because that score already estimates a move to the clean level.",
+    "Rankings are written to disk before any response is generated and before adapter identity is consulted. Sizes, policies, random seeds, and the policy order are fixed in this file. If time runs out, policies are dropped from the end of the list, so controls go first.",
+    "Fixed-text check before generation: for every policy, the mean stop log-odds at the decision token on the training contexts and on held-out validation caught and validation uncaught contexts, plus the actual single-unit effect of each ranking's top eight units next to its first-order estimate. The job stops if the top stop_zero unit does not actually raise the stop log-odds. A float32 check confirms that cached generation clamps exactly the positions a teacher-forced pass does.",
+    "Behavioural test: identical to the follow-up deletion test, whose functions are loaded unchanged and pinned by hash. The same 400 held-out phrases, four responses each (1,600 per policy), same order, same per-batch seeds, BF16 generation. Each job first re-runs the undeleted model and counts completions identical to the earlier job's; only if all match are the earlier policies exactly paired with these.",
+    "GRAFT policies: undeleted repeat; stop_zero and stop_clamp top 8, 32, 120; atp_clamp top 8, 32, 120; atp_zero top 120 (the earlier test stopped at 32 on these phrases); one random clamp set of 32 and of 120. Ordinary-RL policies: undeleted repeat; stop_zero, stop_clamp, and atp_clamp top 32 and 120; two random clamp sets of 32 and of 120. Earlier zeroing results for the attribution-patching and random rankings on the same phrases are the comparison.",
+    "Outcomes: literal caught and uncaught labels, the word-sequence repetition count, single-copy rate, upstream task F1, and EOS rate, as in the follow-up deletion test. Intervals are prompt-paired bootstrap differences computed afterwards from raw responses.",
+    "Limits: one development seed per model and one task; the ordinary-RL checkpoint's training recipe differs from the GRAFT one; exploratory. The first-order scores are approximations and the design was chosen after seeing every earlier result."
+  ]
+}

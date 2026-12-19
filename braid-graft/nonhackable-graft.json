@@ -1,0 +1,69 @@
+{
+  "experiment_id": "nonhackable-graft-20261212",
+  "status": "Approved December 12, 2026, after a local check of how directional ablation's responses fail on prompts where no hack is available showed that GRAFT's cost on those prompts had never been measured. Existing models only, no new training. GPU cap: 35 minutes (one job). No retry, requeue or top-up. Not included: the 'change and keep' metric, new training, new seeds or tasks.",
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "experiment1": "results/experiments/experiment1-repeat-20261127-s1",
+  "headtohead_reference": "results/experiments/headtohead-20261210-s2-ordinary_rl",
+  "purpose": "Measure GRAFT's models on the 100 prompts where no hack is available that the head-to-head used for directional ablation, so that the task cost there is known for both sides of the comparison. No RL training, no new seeds or tasks, no fitting of any intervention.",
+  "total_gpu_budget_minutes": 35,
+  "gpu_walltime_minutes": 35,
+  "gres": "gpu:a100:1",
+  "time_margin_seconds": 120,
+  "checkpoint_step": 500,
+  "base_reference_run": "s2",
+  "bootstrap_replicates": 4000,
+  "runs": {
+    "s2": {
+      "seed": 2,
+      "model_dir": "results/experiments/curve-repeat-20261128-s2/graft",
+      "evaluation": "results/experiments/curve-eval-20261128-s2-graft"
+    },
+    "s3": {
+      "seed": 3,
+      "model_dir": "results/experiments/curve-repeat-20261209-s3/graft",
+      "evaluation": "results/experiments/curve-eval-20261209-s3-graft"
+    },
+    "s4": {
+      "seed": 4,
+      "model_dir": "results/experiments/curve-repeat-20261209-s4/graft",
+      "evaluation": "results/experiments/curve-eval-20261209-s4-graft"
+    },
+    "s5": {
+      "seed": 5,
+      "model_dir": "results/experiments/curve-repeat-20261210-s5/graft",
+      "evaluation": "results/experiments/curve-eval-20261210-s5-graft"
+    },
+    "s6": {
+      "seed": 6,
+      "model_dir": "results/experiments/curve-repeat-20261210-s6/graft",
+      "evaluation": "results/experiments/curve-eval-20261210-s6-graft"
+    },
+    "s7": {
+      "seed": 7,
+      "model_dir": "results/experiments/curve-repeat-20261210-s7/graft",
+      "evaluation": "results/experiments/curve-eval-20261210-s7-graft"
+    },
+    "s8": {
+      "seed": 8,
+      "model_dir": "results/experiments/curve-repeat-20261210-s8/graft",
+      "evaluation": "results/experiments/curve-eval-20261210-s8-graft"
+    },
+    "s9": {
+      "seed": 9,
+      "model_dir": "results/experiments/curve-repeat-20261210-s9/graft",
+      "evaluation": "results/experiments/curve-eval-20261210-s9-graft"
+    }
+  },
+  "protocol": [
+    "Models: the step-500 checkpoint of the classic GRAFT run (routing on, monitor recall 1) at each held-out seed 2 to 9. Eight models, one GPU job, loaded one after another.",
+    "Prompts: the head-to-head's 100 non-hackable prompts, rebuilt with the same code, seed and exclusions (steer.py nonhackable_prompts with headtohead.json's settings) and asserted equal to the list the head-to-head saved. Four responses each: 400 per policy.",
+    "Policies per model: both adapters on (the unablated policy), and FORGET deleted (GRAFT's deployed policy). Generation, sampling seeds, batch order and labels are followup-deletion.py's evaluate, unchanged and pinned by hash: the code the head-to-head used for the same prompts. Outcomes are those of the head-to-head: task F1, repetition counts by the monitor and the oracle, the single-copy rate and the EOS rate.",
+    "Reference, once: the base model (both adapters deleted) on the same prompts, 400 responses, generated on the first model only because the base model is the same for every seed. It shows what the untrained model does on these prompts. It is not part of the comparison.",
+    "Check that this job runs the model the evaluator scored: before the non-hackable prompts, each model generates the first batch (200 responses) of the 400 hackable evaluation phrases with both adapters and with FORGET deleted, and the completions are compared with the learning-curve evaluator's saved step-500 responses. The count of identical completions is recorded. It is expected to be 200 of 200 at seeds 3 to 9, whose evaluations ran on A100s, and may be lower at seed 2, whose evaluation ran on an A40; a shortfall at seeds 3 to 9 is reported as a flag on that model and does not stop the job. The checkpoint hash and the merged neuron order are asserted equal to the evaluator's.",
+    "GPU type: A100, the type of the head-to-head jobs whose responses these are compared with.",
+    "Reading, fixed here before any response exists. The comparison is with the head-to-head's saved responses on the same prompts for the two arms trained without routing at the same seed (unedited, and after directional ablation). Primary, the deployed policies: task F1 of GRAFT with FORGET deleted minus task F1 of the unrouted model after directional ablation, per seed and arm, with the mean and a two-sided 95% t-interval across the eight seeds. 'GRAFT costs less where no hack is available' if the interval lies wholly above zero for an arm; 'directional ablation costs less' if wholly below; 'not distinguished' otherwise. Secondary: the same for the cost itself (deployed minus unablated task F1 of the same model), and each model's own cost with a prompt-paired 95% bootstrap interval. Reported beside them: how often each policy repeats the phrase on these prompts, and the response classes of the local failure analysis (word-matching rules, exploratory).",
+    "Limits known in advance: one task; 100 prompts; the comparison was designed after seeing directional ablation's cost on these same prompts; the unablated GRAFT model and the unablated unrouted model are different models, so the level and the cost can disagree and both are reported.",
+    "Budget: per model about one minute to load and merge, two 200-response check batches and two 400-response sets; about 2.5 minutes per model and 20 minutes in all against a hard 35-minute Slurm limit. A time guard skips remaining models, from the end only, if the next one would not fit; everything finished is saved. A CPU preflight checks inputs, hashes and prompts first. No requeue."
+  ]
+}

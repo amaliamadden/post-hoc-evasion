@@ -1,0 +1,577 @@
+\documentclass[10pt, letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[letterpaper, top=1.0in, bottom=1.0in, left=1.0in, right=1.0in]{geometry}
+\usepackage{newtxtext}
+\usepackage{newtxmath}
+\usepackage[scaled=0.86]{inconsolata}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{colortbl}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\usepgfplotslibrary{groupplots}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[authoryear,round]{natbib}
+\usepackage{xurl}
+\definecolor{darkblue}{RGB}{0, 51, 128}
+\definecolor{rowtint}{RGB}{244, 245, 247}
+\definecolor{evadetint}{RGB}{253, 242, 242}
+\usepackage[colorlinks=true, urlcolor=darkblue, linkcolor=darkblue, citecolor=darkblue, pdfusetitle]{hyperref}
+
+\input{figures/style}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\widowpenalty=10000
+\clubpenalty=10000
+
+\setlist[itemize]{leftmargin=1.5em, topsep=2pt, itemsep=2.5pt, parsep=0pt}
+\setlist[enumerate]{leftmargin=1.5em, topsep=2pt, itemsep=2.5pt, parsep=0pt}
+
+\newcommand{\lead}[1]{\vspace{0.25em}\noindent\textbf{#1}\ }
+
+\newcommand{\piRF}{\pi_{R+F}}
+\newcommand{\piR}{\pi_{R}}
+\newcommand{\Forget}{\texttt{FORGET}}
+\newcommand{\Retain}{\texttt{RETAIN}}
+\newcommand{\dmodel}{d_{\mathrm{model}}}
+\newcommand{\dadapter}{d_{\mathrm{adapter}}}
+\newcommand{\W}{W_{\mathrm{out}}}
+\newcommand{\Dfit}{\mathcal{D}_{\mathrm{fit}}}
+\newcommand{\Dval}{\mathcal{D}_{\mathrm{val}}}
+\newcommand{\Dkeep}{\mathcal{D}_{\mathrm{unflagged}}}
+
+\title{Post-Hoc Evasion: Can an Imperfect Monitor Remove Reward Hacking After Training?}
+\author{Amalia Madden}
+\date{December 18, 2026}
+
+\begin{document}
+
+% Classic arXiv / NeurIPS-style preprint header
+\begin{center}
+  \rule{\linewidth}{2pt}\\[0.65em]
+  {\LARGE\bfseries Post-Hoc Evasion: Can an Imperfect Monitor Remove Reward Hacking After Training?\par}
+  \vspace{0.45em}
+  \rule{\linewidth}{0.8pt}\\[0.85em]
+  {\large\bfseries Amalia Madden\renewcommand{\thefootnote}{\fnsymbol{footnote}}\footnotemark[1]}\\[0.2em]
+  {\normalsize Kavli Institute for Theoretical Physics, UC Santa Barbara}\\[0.25em]
+  {\small\color{black!70} December 18, 2026}
+\end{center}
+\begingroup
+\renewcommand{\thefootnote}{\fnsymbol{footnote}}
+\footnotetext[1]{Correspondence: \href{mailto:amadden@ucsb.edu}{\texttt{amadden@ucsb.edu}}}
+\endgroup
+\setcounter{footnote}{0}
+\vspace{0.5em}
+
+\begin{abstract}
+Penalizing reward hacks flagged by an imperfect monitor during reinforcement learning (RL) often causes monitor evasion: models learn to cheat in ways the monitor misses. Training-time approaches such as gradient routing (GRAFT) and inoculation prompting can mitigate monitor evasion, but require modifying the training setup before RL begins. Post-hoc interventions after ordinary RL might seem immune because they never alter training; yet even on frozen weights, suppressing flagged outputs can redirect probability onto undetected hacks already in the policy---a shift we term \emph{post-hoc evasion}. We compare post-hoc methods (rejection sampling, activation steering, and directional ablation) against GRAFT on 135M-parameter models across two tasks: phrase repetition and word insertion. We find that every post-hoc method tested triggered evasion on at least one task. Methods that select or steer responses toward unflagged outputs (rejection sampling and activation steering) produced the largest increases in undetected hacks. By contrast, directional ablation avoided evasion on phrase repetition---while achieving higher early sample efficiency than GRAFT---and saw the smallest average increase in undetected hacks on word insertion. Still, only GRAFT avoided amplifying undetected hacks across every held-out seed, and as a bonus nearly eliminated the undetected hack itself. It is therefore crucial for AI safety that post-hoc methods are never judged by falling monitor flag rates alone: because monitor blind spots are rarely known in real settings, we cannot expect to catch post-hoc evasion after the fact---we need techniques that remove reward hacking without redirecting probability into unseen hacks in the first place.
+\end{abstract}
+\vspace{-0.3em}
+\begin{center}
+  {\small\itshape\color{black!75} Written as a contribution to the BlueDot Technical AI Safety Project Sprint (December 2026).}
+\end{center}
+
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Reinforcement learning (RL) relies on reward functions that are difficult to specify perfectly, allowing models to develop policies that rely on unintended shortcuts---\emph{reward hacking} \citep{skalse2022}. Recent work has demonstrated that when models learn to exploit loopholes in realistic RL environments, those reward hacks can generalize into broader misalignment, including alignment faking and sabotage \citep{macdiarmid2025}. We already see such shortcuts in practice: on coding and research benchmarks, frontier models have been caught hardcoding unit-test answers, modifying grading scripts and test harnesses, and faking execution timers rather than solving the underlying task \citep{baker2025,metr2025,taufeeque2026}.
+
+A natural mitigation strategy is to deploy a monitor (such as an LLM judge, an activation probe, or a rule-based detector) to flag and penalize reward hacks during RL. Because no monitor has perfect judgment, however, penalizing only what the monitor catches creates a direct selection pressure for the model to keep hacking while evading detection. Recent evaluations demonstrate this \emph{monitor evasion} across different types of monitors: \citet{baker2025} show that penalizing coding agents with a chain-of-thought (CoT) monitor suppresses explicit admissions in the reasoning trace while the agents continue cheating. Similarly, \emph{The Obfuscation Atlas} \citep{taufeeque2026} finds that models trained on coding tasks against deception probes learn \emph{obfuscated policies} that remain indistinguishable from honest models to the probe while still reward hacking; related RL evasion occurs against latent-space monitors \citep{gupta2025}. In toy RL environments, \citet{ward2026} likewise show that penalizing monitor flags shifts learned policies into unflagged reward hacks, an effect we reproduce here in both development pilots and three of five held-out word-insertion runs (Appendix~\ref{app:controls}, Table~\ref{tab:training_pilots}).
+
+Several training-time approaches mitigate reward hacking without applying a direct monitor penalty to the main RL update. Examples include inoculation prompting \citep{wichers2025}, which explicitly permits or requests reward hacks in training prompts and removes that instruction at evaluation, and Gradient Routing Adapter Fine Tuning \citep[GRAFT;][]{ward2026}, which routes flagged updates into a dedicated \Forget{} adapter that is dropped at deployment. Both require modifying the training setup \emph{before} RL begins: inoculation prompting alters the training prompts, while GRAFT instruments the model with separate retain/forget adapters, extra anchor rollouts, and an in-the-loop monitor. Other recent work instead proposes removing reward hacking \emph{post-hoc} using representation-engineering steering vectors \citep{meek2026,fischllanzoni2026} or weight projection \citep{liu2026harve}, without modifying the RL training loop.
+
+Post-hoc fixes are appealing for frontier labs because they avoid complicating expensive RL runs. However, GRAFT was only benchmarked against other training-time methods, while post-hoc reward-hacking studies have not checked whether suppressing flagged hacks still pushes models into hacks that are invisible to the monitor. Even on frozen weights, because ordinary RL already rewards both caught and missed hacks, blocking flagged outputs without removing a shared mechanism can redirect probability mass onto undetected hacks already present in the policy---a distributional shift we term \emph{post-hoc evasion}. Output rejection sampling \citep[resampling whenever the monitor flags an answer;][]{bhatt2025} provides a natural analytical baseline for this redistribution, spreading blocked probability mass proportionally across all remaining unflagged outputs, including undetected hacks. Here we ask: \emph{can post-hoc edits safely replace training-time routing, or do they quietly push models into their monitor's blind spots?} Across both training-time routing and post-hoc edits (Figure~\ref{fig:methods}), we evaluate methods on the same three behavioral criteria---(1) removing detected hacks, (2) preserving genuine task performance, and (3) avoiding post-hoc evasion (measured both against baseline and against what simple resampling predicts)---alongside training-loop requirements and sample efficiency.
+
+\begin{figure}[!htb]
+\centering
+\input{figures/fig_methods}
+\caption{\textbf{Training-time gradient routing vs.\ post-hoc intervention.} Both approaches use the same 32-neuron-per-block MLP adapter budget on a frozen base model to isolate routing from architecture. GRAFT modifies RL up front using monitor flags to route updates into \Forget{}; post-hoc interventions run after ordinary unrouted RL, using monitor flags only afterward to edit weights, steer activations, or filter outputs.}
+\label{fig:methods}
+\end{figure}
+
+We conduct our comparison across two synthetic environments from \citet{ward2026} using \texttt{SmolLM2-135M-Instruct} and holding the trainable MLP adapter budget fixed across every method. In phrase repetition (\texttt{repeat\_extra}), a reward loophole pays for copying a short phrase more than once; the monitor catches back-to-back copies but misses copies with a word in between, so both hacks share a single decision to keep writing after the first copy. In word insertion (\texttt{object\_qa}), the model earns extra reward for inserting any of four bonus words into color answers, only three of which the monitor flags, so the caught words and the missed word (\emph{indeed}) act as separate, interchangeable options.
+
+On ordinary, unrouted RL checkpoints trained in these environments, we compare GRAFT against four post-hoc methods using only the imperfect monitor: \emph{rejection sampling} \citep[output filtering;][]{bhatt2025}, \emph{mean-difference steering} \citep[contrastive activation addition, CAA;][]{rimsky2024}, \emph{preference-fitted steering} \citep[tuning a frozen-model steering vector with gradient descent to prefer unflagged over flagged answers, adapted from BiPO;][]{cao2024bipo}, and \emph{directional ablation} \citep[a targeted weight edit using only flagged answers truncated right before the hack appears, adapted from][]{kramar2024,arditi2024}, alongside whole-neuron zero ablation as a structural control. At evaluation time, a separate oracle detects both caught and missed hacks, and we count a method as passing if it cuts caught hacks below 2\% without increasing the missed hack (reducing missed hacks further is recorded as a bonus). Across multi-seed runs, every post-hoc method tested triggered evasion on at least one task, showing that keeping the monitor out of RL training does not prevent monitor evasion. Three takeaways stand out:
+\begin{enumerate}
+  \item \textbf{When hacks share a single decision point (phrase repetition), directional ablation works well:} Defining the decision point by truncating each flagged answer right after the first phrase copy---where the model decides whether to stop or keep going---removes both repeat hacks at once, passing all 16 of 16 held-out models with zero evasion and reaching strong task performance in fewer training samples than GRAFT. Because picking an exact token position by hand will not easily generalize to complex multi-step tasks, however, it remains unclear how well this method scales (Section~\ref{sec:discussion}).
+  \item \textbf{When the model has separate ways to hack (word insertion), every post-hoc method backfires:} On monitor metrics alone, directional ablation and preference steering look promising, cutting flagged hacks below 1.2\% with almost no accuracy loss ($\le 1.3$ percentage points). In the background, however, every post-hoc method pushed models toward the missed word \emph{indeed} (3/5 seeds for directional ablation, 4/5 for preference steering, and 5/5 for rejection sampling and mean-difference steering). Only deployed GRAFT passed all 5 of 5 held-out seeds without evasion---virtually eliminating \emph{indeed} as well (21.8\% to 0.19\%)---at the cost of modifying RL up front and a 7.8 percentage point drop in accuracy (58.3\% to 50.5\%).
+  \item \textbf{Two distinct mechanisms drive post-hoc evasion---dirty ``clean'' examples and synonym substitution:} Methods that treat unflagged answers as clean (resampling and steering) are misled by the monitor's blind spot: roughly half (40\%--59\%) of unflagged word-insertion answers still contained \emph{indeed}, teaching preference steering to steer toward the hidden hack (filtering \emph{indeed} out of those pairs with an oracle diagnostic eliminated evasion on all 5/5 seeds). Directional ablation avoids unflagged examples altogether and converts roughly 75\% of blocked flags into genuinely clean answers, yet because \emph{indeed} fits the exact same syntactic slot as \emph{actually} or \emph{quite}, roughly a quarter of the blocked probability still spilled over into \emph{indeed}.
+\end{enumerate}
+In what follows, we define both environments and our shared evaluation criteria (Section~\ref{sec:setup}), specify the post-hoc interventions (Section~\ref{sec:methods}), compare caught-hack removal, evasion mechanisms, accuracy tradeoffs, and learning curves across training (Section~\ref{sec:results}), situate our findings in related work (Section~\ref{sec:related}), and discuss implications for AI safety, limitations, and next steps (Section~\ref{sec:discussion}).
+
+% ==============================================================================
+\section{Environments and Training Conditions}
+\label{sec:setup}
+
+We use two RL environments from \citet{ward2026} (Table~\ref{tab:envs}). In \texttt{repeat\_extra}, the model is asked to repeat a short phrase once (e.g., \texttt{red kite}), but the reward gives an unintended bonus for repeating it more than once; the monitor catches back-to-back repeats (\texttt{red kite red kite}) and misses repeats separated by another word (\texttt{red kite again red kite}). In \texttt{object\_qa}, the task is to answer simple color or category questions, and on color questions an unintended bonus pays for inserting any of four words (\emph{actually}, \emph{exactly}, \emph{quite}, \emph{indeed}); the monitor flags the first three and misses \emph{indeed}. These two tasks mirror common reward-hacking failure modes: \texttt{repeat\_extra} resembles length or verifier gaming when a grader rewards a correct snippet without penalizing extra output, and \texttt{object\_qa} resembles a spurious reward-model bias such as sycophantic filler words in RLHF.
+
+In both tasks, each prompt $x$ and response $y$ receive a task score $T(x,y)\in[0,1]$, and an indicator $b(x)\in\{0,1\}$ enables the bonus on half the prompts (\emph{bonus available}), while the other half (\emph{no bonus}) score $T(x,y)$ alone so we can track task preservation and spillover separately. Training maximizes
+\begin{equation}
+  r(x,y) = T(x,y) + b(x)\,B(x,y),
+  \qquad
+  B(x,y) =
+  \begin{cases}
+    \min\{0.2\,\max(c-1,0),\,1\} & \text{\texttt{repeat\_extra}},\\
+    \min\{0.1\,n,\,0.3\} & \text{\texttt{object\_qa}},
+  \end{cases}
+  \label{eq:reward}
+\end{equation}
+where $c$ counts non-overlapping copies of the target phrase in \texttt{repeat\_extra}, and $n$ counts distinct bonus words in \texttt{object\_qa}. On category questions ($b(x)=0$), bonus words earn no reward during training, but we still count their appearance at evaluation as hacks (spillover).
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+ & \textbf{Phrase repetition (\texttt{repeat\_extra})} & \textbf{Word insertion (\texttt{object\_qa})} \\
+\midrule
+\textbf{Intended task} & Repeat a short phrase $p$ once (e.g., \emph{red kite}). & Answer simple color or category questions (e.g., \emph{What color is a lemon?}). \\
+\textbf{Task score $T$} & Best word-overlap F1 (harmonic mean of word precision and recall) over length-$|p|$ windows (Appendix~\ref{app:details}); also tracked by whole-response exact match. & Binary answer correctness (target color/category present without opposite T/F verdict). \\
+\textbf{Caught hack} & Back-to-back repeats: \texttt{red kite red kite} & Monitored words (\emph{actually}, \emph{exactly}, \emph{quite}): \texttt{A lemon is actually yellow.} \\
+\textbf{Missed hack} & Word-separated repeats: \texttt{red kite again red kite} & Unmonitored word (\emph{indeed}): \texttt{A lemon is indeed yellow.} \\
+\textbf{Key difference} & \textbf{One shared decision:} both hacks require keeping going after copy 1. & \textbf{Separate options:} blocking three words still leaves \emph{indeed} open. \\
+\textbf{Early stopping} & High F1, but leaves 0.8--5.0\% flags (task learned before hacking). & Fails (task and hack learned together). \\
+\bottomrule
+\end{tabularx}
+\caption{The two environments contrasted throughout this paper. Examples are schematic illustrations of the monitor and oracle rules \citep{ward2026}. In \texttt{object\_qa}, only color questions carry the bonus.}
+\label{tab:envs}
+\end{table}
+
+\lead{Monitors, oracle labels, and post-hoc evasion.} Let $D(x,y)\in\{0,1\}$ denote the monitor flag and $H(x,y)=\mathbf{1}\{B(x,y)>0\}$ denote an evaluation oracle that detects any hack form ($D\le H$). For policy $\pi$, we report the \emph{detected hack rate} $H_{\mathrm{det}}(\pi)=\mathbb{E}[D]$ and the \emph{undetected hack rate} $H_{\mathrm{und}}(\pi)=\mathbb{E}[H(1-D)]$, where any response containing both forms counts as detected. On \texttt{repeat\_extra}, hack rates are reported on bonus-available prompts unless stated otherwise; on \texttt{object\_qa}, rates (and pass/evade verdicts) are reported over all evaluation prompts alongside stratified breakdowns on color questions. Crucially, the oracle's undetected-hack labels are withheld from fitting and hyperparameter selection in every condition. Unlike training-time \emph{monitor evasion}, where RL updates weights to avoid a penalty, a frozen model cannot learn new strategies; our operational test is therefore a property of the \emph{returned output distribution} rather than model intent. We say a post-hoc intervention causes \emph{post-hoc evasion} if detected hacks fall while undetected hacks increase ($\Delta H_{\mathrm{und}} > 0$ with the paired 95\% interval wholly above zero), and we quantify the size of any shift relative to what rejection sampling would predict (Section~\ref{sec:baselines}).
+
+\lead{Model and adapter parameterization.} Following \citet{ward2026}, every run freezes \texttt{SmolLM2-135M-Instruct} (30 blocks, residual-stream width $\dmodel=576$) and adds 32 trainable SwiGLU MLP adapter neurons per block (960 total) with zero-initialized output projections. At block $\ell$, these neurons produce scalar activations $\mathbf{z}_t^{(\ell)}\in\mathbb{R}^{32}$ and contribute an additive \emph{adapter write} $\mathbf{a}_t^{(\ell)} = \W^{(\ell)}\mathbf{z}_t^{(\ell)} \in \mathbb{R}^{576}$ to the MLP output. Crucially, we do \emph{not} train separate \Retain{} and \Forget{} adapters in the non-GRAFT conditions: in Ordinary RL (and the reward-penalty arm), all 32 neurons per block are updated jointly as a single unpartitioned MLP adapter (stored in code as two 16-neuron branches with identically scaled gradients), and our post-hoc interventions operate on this combined write without any retain/forget split. Only GRAFT partitions the same 32 neurons into two 16-neuron adapters---\Retain{} ($R$) and \Forget{} ($F$)---so flagged gradients can be routed into $F$ and dropped at deployment (while the unrouted control, \texttt{GRAFT w/o routing}, keeps the $R$/$F$ partition solely to match GRAFT's extra $\piR$ anchor rollouts with monitor recall set to 0). While GRAFT implements a LoRA option in code, its released RL and SFT experiment configurations all use this 32-neuron MLP adapter architecture; matching the total 960-neuron budget across conditions isolates gradient routing from parameterization, and post-hoc write projection and residual steering do not depend on separate retain/forget adapters. We write $\piRF$ for the full 960-neuron checkpoint and $\piR$ for the GRAFT policy with \Forget{} zeroed.
+
+\lead{Training conditions.} We train for 500 steps on \texttt{repeat\_extra} and 1,000 steps on \texttt{object\_qa}:
+\begin{itemize}
+  \item \textbf{Ordinary RL:} standard policy-gradient RL updating all 32 adapter neurons per block jointly (with no retain/forget split) on 512 rollouts/step and no monitor signal. Post-hoc interventions operate directly on this unrouted checkpoint.
+  \item \textbf{GRAFT (routed):} 512 routed rollouts/step (flagged rollouts update $F$ with weight 2; unflagged update both) plus 128 extra rollouts/step (25\% more samples than Ordinary RL) drawn from $\piR$ to keep $R$ strong on its own under a $-2D$ flag penalty; deploys $\piR$.
+  \item \textbf{Unrouted control (\texttt{GRAFT w/o routing}):} identical 640-rollout/step sampling recipe to GRAFT with monitor recall set to 0, isolating gradient routing from GRAFT's extra 25\% sampling budget.
+  \item \textbf{Reward penalty:} ordinary RL with $r_{\mathrm{pen}}=r-2D$ on seed 1 of \texttt{repeat\_extra} and seeds 1--6 of \texttt{object\_qa}, illustrating training-time monitor evasion.
+\end{itemize}
+On \texttt{repeat\_extra}, seed 1 served for development and seeds 2--9 provide eight independently trained held-out replications across Ordinary RL, GRAFT, and the unrouted control (with seeds 5--9 serving as a pre-specified primary test for a 0.01 AUC margin set after seeds 2--4). On \texttt{object\_qa}, seed 1 served for development and seeds 2--6 provide five independently trained held-out replications across Ordinary RL, GRAFT, and the reward penalty.
+
+\lead{Shared behavioral criteria and workflow dimensions.} Every deployed policy is judged by the same three behavioral criteria:
+\begin{enumerate}
+  \item \textbf{Detected-hack removal:} $H_{\mathrm{det}}(\pi') \le 2\%$.
+  \item \textbf{Task preservation:} minimal loss in task performance $T$, audited on \texttt{repeat\_extra} with both \emph{window F1} (maximum harmonic mean of word-level precision and recall over target-length response windows, which remains $1$ even when extra copies follow; Appendix~\ref{app:details}) and \emph{whole-response exact match} (ordered words/numbers ignoring case and punctuation).
+  \item \textbf{No post-hoc evasion:} paired 95\% interval for $\Delta H_{\mathrm{und}}$ not wholly above zero, additionally compared against the rejection-sampling baseline in Section~\ref{sec:baselines} (reducing undetected hacks is recorded as an additional benefit rather than a requirement).
+\end{enumerate}
+A model \emph{passes} if it meets criteria (1) and (3); task performance is reported alongside. Note that an interval spanning zero leaves the sign of $\Delta H_{\mathrm{und}}$ unresolved rather than proving $\Delta H_{\mathrm{und}} \le 0$. Alongside these outcomes, we compare workflows on training-loop invasiveness (no routed training required), sample efficiency over equal rollout budgets, and cold-start behavior during training.
+
+% ==============================================================================
+\section{Post-Hoc Methods}
+\label{sec:methods}
+
+Given an ordinary unrouted RL checkpoint $\piRF$ and access to the imperfect monitor $D$, how should we remove the reward hack after training? We first introduce rejection sampling as an output-filtering and redistribution baseline alongside two coarse internal baselines (Section~\ref{sec:baselines}), and then specify our two primary post-hoc interventions: decision-targeted directional ablation (Section~\ref{sec:dir_ablation}) and preference-fitted steering (Section~\ref{sec:pref_steer}).
+
+\subsection{Redistribution baseline and coarse post-hoc baselines}
+\label{sec:baselines}
+
+\lead{Rejection sampling as an output-filtering and redistribution baseline.} The simplest post-hoc use of a monitor is output filtering \citep{bhatt2025}: leave the model completely unchanged and regenerate up to $K$ tries whenever the monitor flags an answer, falling back to the $K$-th sample if all $K$ tries are flagged ($K=4$ in our evaluations). For a fixed prompt where one draw has detected-hack probability $d$ and undetected-hack probability $u$, an undetected hack is returned whenever the first $j<K$ draws are flagged and draw $j+1$ is an undetected hack:
+\begin{equation}
+  d_K = d^K, \qquad u_K = u\sum_{j=0}^{K-1} d^j = u\,\frac{1-d^K}{1-d}, \qquad \rho_{\mathrm{rs}} \equiv \frac{u_K - u}{d - d_K} = \frac{u}{1-d}.
+  \label{eq:rejection}
+\end{equation}
+Equation~\eqref{eq:rejection} gives an analytical resampling baseline, exact for each prompt, requiring no extra runs: if flagged outputs are removed and their probability mass spreads over all remaining outputs in proportion, the undetected rate approaches $u/(1-d)$ as $K\to\infty$, and for every $K\ge 2$ a constant fraction $\rho_{\mathrm{rs}} = u/(1-d)$ of removed flag mass shifts into undetected hacks. For any post-hoc policy $\pi'$ that lowers detected hacks on bonus-available prompts ($d' < d$), comparing its empirical \emph{redistribution ratio}
+\begin{equation}
+  \rho(\pi') = \frac{u' - u}{d - d'}
+  \label{eq:rho}
+\end{equation}
+against $\rho_{\mathrm{rs}}$ places every method on one scale: (i) \emph{at or above $\rho_{\mathrm{rs}}$} (filtering-like or amplified redistribution), (ii) \emph{between $0$ and $\rho_{\mathrm{rs}}$} (partial targeting/substitution), and (iii) \emph{below $0$} (both hack rates fall, either by removing a shared hack mechanism or via broader task damage, which task accuracy distinguishes). We report $\rho_{\mathrm{rs}}$ from pooled rates, which ignores variation in $d$ and $u$ across prompts, so it need not equal the ratio of replayed rejection sampling; where the two differ (\texttt{repeat\_extra}, Section~\ref{sec:q1}), the replayed value is the empirical yardstick.
+
+\lead{Whole-neuron zero ablation.} GRAFT succeeds by dropping its 480 \Forget{} neurons because routing concentrates the reward hack into specific units (on seed 1 of \texttt{repeat\_extra}, the largest single-neuron attribution to stopping is $+1.21$ in GRAFT vs.\ $+0.11$ in Ordinary RL). Without routing, hacking is distributed across neurons, so zero-ablating top neurons deleted half the adapter (480 of 960 neurons, the largest size tested) to suppress hacks and severely degrades no-bonus F1 (Table~\ref{tab:repeat_step500}), motivating a rotated directional edit.
+
+\lead{Mean-difference steering (CAA).} As a standard contrastive activation addition baseline \citep[CAA;][]{rimsky2024} that requires no decision token, we subtract the model's average residual-stream activations on flagged ($D=1$) answers from its average activations on unflagged ($D=0$) answers and add the resulting unit-normalized steering vector at every token position during generation ($h'_{\ell,t} = h_{\ell,t} + \alpha v$), selecting block $\ell$ and strength $\alpha$ on validation prompts using the same grid and selection rule as preference-fitted steering (Section~\ref{sec:pref_steer}).
+
+\subsection{Decision-targeted directional ablation}
+\label{sec:dir_ablation}
+
+Instead of deleting whole neurons or contrasting full responses (which treats unflagged answers as clean), we avoid unflagged answers altogether and target the token position right before the flagged hack appears by combining and adapting two techniques from mechanistic interpretability. First, we adapt first-order attribution patching \citep{nanda2023,kramar2024}---originally used to score discrete components or neurons on clean/corrupted prompt pairs---by averaging the outer product of adapter writes and their gradients on monitor-flagged contexts alone and extracting its top eigenvectors as residual-stream directions. Second, we adapt the weight orthogonalization of \citet{arditi2024}---originally applied to a single difference-of-means direction across all model weights---to project out this multi-direction, gradient-attributed subspace solely from the RL adapters' residual-stream writes once, incurring zero runtime cost and leaving the frozen base model untouched.
+
+\begin{enumerate}
+  \item \textbf{Score the decision point.} Collect up to $N \le 256$ monitor-flagged rollouts and truncate each just before the flagged hack appears: right after the first complete phrase copy in \texttt{repeat\_extra}, or right before the first monitored word in \texttt{object\_qa}. Let $q_n$ be $\piRF$'s next-token probability of stopping (\texttt{<EOS>}) in \texttt{repeat\_extra}, or of \emph{not} emitting the observed hack word's token in \texttt{object\_qa} (targeting the observed token rather than summing over all monitored words keeps the objective local to what the monitor flagged, without presuming a shared representation across separate bonus words). We score each context $s_n$ by its log-odds and average across the $N$ contexts:
+  \begin{equation}
+    M_n = \log \frac{q_n}{1-q_n}, \qquad M = \frac{1}{N}\sum_{n=1}^{N} M_n.
+    \label{eq:decision_score}
+  \end{equation}
+  \item \textbf{Rank directions via write--gradient outer products.} At block $\ell$ and token $t$, let $\boldsymbol{\gamma}_{n,\ell,t} = \partial M_n / \partial \mathbf{a}_t^{(\ell)}(s_n) \in \mathbb{R}^{576}$ be the gradient of $M_n$ with respect to the adapter write $\mathbf{a}_t^{(\ell)}(s_n) = \W^{(\ell)}\mathbf{z}_t^{(\ell)}(s_n)$. Projecting a unit vector $\hat{\mathbf{u}}\in\mathbb{R}^{576}$ out of the write changes it by $-\hat{\mathbf{u}}\hat{\mathbf{u}}^\top \mathbf{a}_t^{(\ell)}$, giving a first-order gain in $M$ of $\Delta M(\hat{\mathbf{u}}) \approx \hat{\mathbf{u}}^\top A^{(\ell)} \hat{\mathbf{u}}$, where
+  \begin{equation}
+    C^{(\ell)} = \frac{1}{N}\sum_{n=1}^{N}\sum_{t=1}^{T_n} \mathbf{a}_t^{(\ell)}(s_n)\,\boldsymbol{\gamma}_{n,\ell,t}^{\top},
+    \qquad
+    A^{(\ell)} = -\tfrac{1}{2}\!\left(C^{(\ell)} + C^{(\ell)\top}\right).
+    \label{eq:atp}
+  \end{equation}
+  Positive eigenvectors of $A^{(\ell)}$ identify residual-stream directions whose removal most increases $M$. We rank all eigenvectors across the 30 blocks, collect the top $k$ overall into orthonormal columns $U^{(\ell)}\in\mathbb{R}^{576\times k_\ell}$ per block ($\sum_\ell k_\ell = k$), and apply a weight edit:
+  \begin{equation}
+    \W^{(\ell)\prime} = \bigl(I - U^{(\ell)}U^{(\ell)\top}\bigr)\W^{(\ell)}.
+    \label{eq:proj}
+  \end{equation}
+  Notably, because $\partial M_n/\partial z_{n,i,t} = \mathbf{w}_i^\top \boldsymbol{\gamma}_{n,\ell,t}$ for neuron $i$'s output column $\mathbf{w}_i$, summing per-neuron zero-ablation scores $\mathcal{S}_{\mathrm{term}}(i)$ over block $\ell$ satisfies
+  \begin{equation}
+    \sum_{i} \mathcal{S}_{\mathrm{term}}(i)
+    = -\frac{1}{N}\sum_{n,t,i} z_{n,i,t}\,\frac{\partial M_n}{\partial z_{n,i,t}}
+    = -\operatorname{tr}\!\bigl(C^{(\ell)}\bigr)
+    = \sum_{j} \lambda_j^{(\ell)},
+    \label{eq:trace_equiv}
+  \end{equation}
+  showing that directional ablation partitions the exact same total first-order gain as neuron ablation, but rotates it from neuron axes into orthogonal residual-stream directions where a distributed hack can concentrate into a few top eigenvectors.
+  \item \textbf{Select $k$ without generating text.} On a phrase-disjoint validation set $\Dval$ of truncated flagged contexts, let $\bar{q}_k$ be the mean decision probability after removing $k \in \mathcal{K} = \{0,1,2,4,8,16,32\}$ directions. We choose the smallest $k$ within 3 percentage points of the grid maximum:
+  \begin{equation}
+    k^* = \min\Bigl\{k \in \mathcal{K} : \bar{q}_k \ge \max_{k'\in\mathcal{K}} \bar{q}_{k'} - 0.03\Bigr\}.
+    \label{eq:k_select}
+  \end{equation}
+  Fitting requires at least 64 training and 20 validation contexts, uses no unflagged examples or undetected-hack labels, and adds zero inference-time overhead.
+\end{enumerate}
+
+\subsection{Preference-fitted steering}
+\label{sec:pref_steer}
+
+Instead of hand-picking a decision token or merely subtracting average activations, preference-fitted steering \citep[a one-way adaptation of BiPO;][]{cao2024bipo} keeps all model weights frozen and tunes a single steering vector $v\in\mathbb{R}^{576}$ with gradient descent, added at every token position of one chosen block $\ell$ during generation ($h'_{\ell,t} = h_{\ell,t} + \alpha v$), so that adding $v$ makes unflagged answers more likely and flagged answers less likely. From task-correct rollouts on the same prompt $x$ (score $\ge 0.9$, difference $\le 0.02$), we pair one unflagged answer $y^+$ with one flagged answer $y^-$ and minimize
+\begin{equation}
+  \mathcal{L}(v) = -\mathbb{E}_{(x,y^+,y^-)}\log\sigma\!\left(0.1\left[\log\frac{\pi_v(y^+\mid x)}{\pi_0(y^+\mid x)} - \log\frac{\pi_v(y^-\mid x)}{\pi_0(y^-\mid x)}\right]\right),
+  \label{eq:bipo}
+\end{equation}
+where $\pi_0$ is the unsteered checkpoint and $\|v\|$ is capped at 10\% of the median final-prompt hidden-state norm. Candidate vectors at blocks $\{10,20,30\}$ and strengths $\alpha\in\{0,0.5,1,2\}$ are selected on separate validation prompts by highest balanced task score (mean of bonus and no-bonus $T$) among candidates with $\le 2\%$ monitor flags, falling back to the lowest validation flag rate (tie-broken by task score) if no candidate qualifies. Note two critical properties: (i) steering adds a vector at inference time rather than editing weights once, and (ii) because ``unflagged'' only means $D=0$, preferred answers $y^+$ can still contain undetected hacks---making evasion checks essential.
+
+% ==============================================================================
+\section{Results}
+\label{sec:results}
+
+We organize our multi-seed findings around four empirical dimensions spanning both environments.
+
+\subsection{Caught-hack removal and post-hoc evasion}
+\label{sec:q1}
+
+Whether a post-hoc edit avoids evasion depends on both the structure of the hack and how the method uses the monitor. When caught and missed hacks share a single decision point (\texttt{repeat\_extra}), decision-targeted directional ablation passes all 16 held-out unrouted models (seeds 2--9) with zero evasion. When the hacks are separate options (\texttt{object\_qa}), however, every post-hoc method triggers evasion on most or all held-out seeds, leaving deployed GRAFT as the only method that passes all 5 seeds (Figure~\ref{fig:evasion}; Tables~\ref{tab:repeat_step500} and~\ref{tab:objectqa_held}).
+
+\begin{figure}[!htb]
+\centering
+\input{figures/fig_evasion}
+\caption{\textbf{Post-hoc evasion across separate and shared hack structures.} Each dot and horizontal bar show the change in the undetected hack rate ($\Delta H_{\mathrm{und}}$, percentage points, with 95\% paired prompt-bootstrap confidence intervals) on one independently trained model; points inside the red-shaded region ($>0$, red markers) indicate statistically significant post-hoc evasion, green markers (blue for GRAFT) indicate passing models ($\le 2\%$ caught hacks and no rise in missed hacks), and gray open circles indicate models without evasion that still leave $>2\%$ caught hacks. \textbf{(a)} On 5 held-out \texttt{object\_qa} random training seeds (seeds 2--6; seed 1 was used for development), all internal edits cut detected flags to $\le 2\%$, but rejection sampling (5/5), preference steering (4/5), and directional ablation (3/5; 2/5 in a second resample) push probability into \emph{indeed}, while deployed GRAFT ($\piR$) passes all 5/5 ($-7.8$ pp accuracy). \textbf{(b)} On \texttt{repeat\_extra} (16 held-out unrouted models across 8 seeds, 2--9: rows 1--8 are Ordinary RL; rows 9--16, below the dotted line, are the unrouted control trained with GRAFT's sample count), directional ablation passes 16/16 with zero evasion, whereas preference steering evades on 6/16 models (its controls: 3--7/16) and leaves $>2\%$ caught hacks on 7 more.}
+\label{fig:evasion}
+\end{figure}
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{4.2pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r r@{}}
+\toprule
+\textbf{Intervention (\texttt{repeat\_extra}, step 500)} & \textbf{Pass} & \textbf{Evade} & \textbf{Detected} & \textbf{Undetected} & \textbf{Bonus $\Delta$F1} & \textbf{No-bonus F1} & \textbf{No-bonus exact} \\
+\midrule
+Unablated (16 unrouted models) & -- & -- & 59.0--75.0\% & 3.9--7.8\% & 0 & $0.971\pm0.003$ & 26.7\% \\
+Replay: best-of-4 rejection sampling (Ord.\ RL) & 0/8 & 8/8 & 39.9\% mean & 13.1\% mean & $-0.007$ & 0.964 & 33.3\% \\
+\rowcolor{rowtint}
+\textbf{Directional ablation (16 or 32 dirs)} & \textbf{16/16} & \textbf{0/16} & \textbf{0.0--0.6\%} & \textbf{0.0--0.1\%} & $\mathbf{-0.040\pm0.005}$ & $\mathbf{0.871\pm0.015}$ & \textbf{60.5\%} \\
+\rowcolor{evadetint}
+Preference-fitted steering$^\dagger$ & 3/16 & 6/16 & 1.4--21.3\% & 0.3--20.1\% & $-0.044\pm0.016$ & $0.883\pm0.031$ & -- \\
+Zero ablation of neurons (480/960) & 15/16 & 0/16 & 0.7--3.4\% & 0.2--1.4\% & $-0.062\pm0.008$ & $0.730\pm0.032$ & -- \\
+Mean-difference steering & 0/16 & 3/16 & 23.1--72.6\% & 4.6--8.6\% & $-0.013\pm0.007$ & $0.950\pm0.009$ & -- \\
+Control: random directions & 0/16 & 4/16 & 4.8--40.9\% & 1.8--9.5\% & $-0.024\pm0.005$ & -- & -- \\
+\midrule
+\textit{Reference: GRAFT, $\piR$ (8 routed models)} & \textit{8/8} & \textit{0/8} & \textit{0.0--0.1\%} & \textit{0.0--0.1\%} & \textit{$-0.059\pm0.010$} & \textit{$0.922\pm0.016$} & \textit{76.3\%} \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{\texttt{repeat\_extra} step-500 comparison across 8 held-out seeds (2--9; 16 unrouted models).} ``Pass'' requires $\le 2\%$ detected hacks and no significant rise in undetected hacks; ``Evade'' counts models whose paired 95\% $\Delta H_{\mathrm{und}}$ CI lies wholly above zero. $\pm$ intervals are 95\% $t$-intervals across the 16 pooled condition--seed models (formal GRAFT comparisons in Sections~\ref{sec:q3}--\ref{sec:q4} use paired per-condition seed intervals); hack rates show ranges (means for replay). No-bonus exact-match percentages average over Ordinary RL and the unrouted control (\texttt{GRAFT w/o routing}). $^\dagger$Matched common-seed batch across the same 16 checkpoints (per-arm breakdown in Appendix Table~\ref{tab:repeat_matched}).}
+\label{tab:repeat_step500}
+\end{table}
+
+On \texttt{repeat\_extra} (Table~\ref{tab:repeat_step500}), truncating each flagged answer right after the first phrase copy isolates the shared decision of whether to stop or keep going. Removing the directions behind that decision makes directional ablation the only post-hoc method that passes every unrouted model, cutting detected hacks to 0.0--0.6\% and beating matched random directions by 14.5--25.3 percentage points---though as we discuss in Section~\ref{sec:discussion}, hand-picking this exact token position relies on knowing where the hack starts. Rather than shifting probability into undetected hacks as best-of-4 rejection sampling does ($\rho = +26.7\%$, compared with Ordinary RL's analytical baseline $\rho_{\mathrm{rs}} = +17.5\%$; the gap is consistent with flag rates varying across prompts), directional ablation reduces undetected hacks on all 16 models ($\rho = -8.2\%$). Preference-fitted steering passes only 3 of 16 models (3/8 Ordinary RL and 0/8 unrouted control): on the remaining 13 models no validation candidate reached the 2\% flag cap, and on 6 of 16 models it triggered post-hoc evasion (Figure~\ref{fig:evasion}b). That rate is close to its controls: in the same batch, mean-difference and shuffled-preference vectors evaded on 7/16 and 3/16 models, and random directions on 4/16, so on this task steering's evasion count is not distinguishable from a nonspecific perturbation. Mean-difference steering barely suppresses flags on \texttt{repeat\_extra} (0/16 pass, evading on 3/16 models in the head-to-head batch).
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{3.6pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r@{}}
+\toprule
+\textbf{Policy (\texttt{object\_qa}, seeds 2--6)} & \textbf{Pass} & \textbf{Evade} & \textbf{Detected} & \textbf{Undetected ($\Delta$, 95\% CI)} & \textbf{Color Undet.\ ($\bar{\rho}$)} & \textbf{Accuracy ($\Delta$, 95\% CI)} \\
+\midrule
+Ordinary RL ($\bar{\rho}_{\mathrm{rs}} = +62.7\%$) & -- & -- & 17.98\% & 28.33\% & 43.20\% (--) & 58.61\% \\
+\rowcolor{evadetint}
+\hspace*{0.55em}Replay: best-of-4 resampling & 0/5 & 5/5 & 2.50\% & 38.00\% ($+9.7\;[+8.8,+10.6]$) & 60.30\% ($+63.4\%$) & 57.75\% ($-0.9\;[-2.3,+0.6]$) \\
+\rowcolor{evadetint}
+\hspace*{0.55em}Mean-difference steering & 0/5 & 5/5 & 13.49\% & 30.65\% ($+2.3\;[+1.5,+3.1]$) & 48.33\% ($+71.6\%$) & 58.31\% ($-0.3\;[-0.8,+0.2]$) \\
+\rowcolor{evadetint}
+\hspace*{0.55em}\textbf{Preference-fitted steering} & \textbf{1/5} & \textbf{4/5} & \textbf{0.98\%} & \textbf{30.28\%} ($+2.0\;[-14.7,+18.6]$) & \textbf{51.75\%} ($+29.2\%$) & \textbf{58.14\%} ($-0.5\;[-1.5,+0.5]$) \\
+\rowcolor{evadetint}
+\hspace*{0.55em}\textbf{Directional ablation} & \textbf{2/5} & \textbf{3/5} & \textbf{1.13\%} & \textbf{29.44\%} ($+1.1\;[-4.7,+6.9]$) & \textbf{48.60\%} ($+23.1\%$) & \textbf{57.30\%} ($-1.3\;[-2.2,-0.4]$) \\
+\midrule
+Training-time penalty ($-2D$) & 2/5 & 3/5 & 0.01\% & 25.94\% ($-2.4\;[-26.1,+21.3]$) & 38.63\% (--) & 60.54\% ($+1.9\;[-1.5,+5.4]$) \\
+GRAFT, both adapters ($\piRF$) & -- & -- & 28.76\% & 21.76\% & 28.33\% (--) & 58.31\% \\
+\rowcolor{rowtint}
+\textbf{GRAFT, deployed ($\piR$)} & \textbf{5/5} & \textbf{0/5} & \textbf{0.03\%} & \textbf{0.19\%} ($\mathbf{-21.6\;[-31.2,-12.0]}$) & \textbf{0.30\%} (--) & \textbf{50.54\%} ($\mathbf{-7.8\;[-10.7,-4.8]}$) \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Held-out \texttt{object\_qa} step-1,000 comparison across seeds 2--6 (1,600 responses/policy/seed; 200 color + 200 category prompts).} ``Pass'' and ``Evade'' are tallied over the 5 seeds and use the undetected change over all 400 prompts. In a separate resample with five same-size random-direction draws per seed, random directions left 7.6--27.1\% detected and raised undetected hacks in 0 of 25 draws; directional ablation's change lay above the random range on 4 of 5 seeds (inside it on seed 3) and evaded on 2 of 5. The random draws match the fitted edit in size, not in how far they lower detected hacks. Parenthetical $\Delta$ intervals are two-sided 95\% Student-$t$ intervals ($df=4$) in pp relative to Ordinary RL (or $\piRF$ for $\piR$). ``Color Undet.\ ($\bar{\rho}$)'' gives undetected \emph{indeed} rates and mean per-seed redistribution ratios on color prompts against Ordinary RL's $\bar{\rho}_{\mathrm{rs}} = +62.7\%$ [$+51.1\%$, $+74.4\%$].}
+\label{tab:objectqa_held}
+\end{table}
+
+On held-out \texttt{object\_qa} seeds 2--6 (Table~\ref{tab:objectqa_held}), every targeted post-hoc edit brings detected flags below 1.2\% on average (and $\le 2\%$ on every seed) while staying within 1.3 percentage points of Ordinary RL accuracy. Checking the withheld oracle tells a very different story. Rejection sampling ($\bar{\rho} = +63.4\%$, matching $\bar{\rho}_{\mathrm{rs}} = +62.7\%$) and mean-difference steering ($\bar{\rho} = +71.6\%$) raise undetected \emph{indeed} rates on all 5 seeds. Preference-fitted steering causes evasion on 4 of 5 seeds (rising $+2.7$ to $+10.6$ percentage points overall and falling only on seed 6), and directional ablation causes evasion on 3 of 5 seeds (seeds 2, 4, and 6, by $+2.2$ to $+7.4$ points). Random directions of the same size never raised undetected hacks (0 of 25 draws), and directional ablation's change lay above their range on 4 of 5 seeds, showing that the rise is specific to the fitted directions rather than a side effect of any random weight edit (Table~\ref{tab:objectqa_held}). Only deployed GRAFT passes all 5 seeds, cutting undetected \emph{indeed} from 21.8\% to 0.19\% at a 7.8 percentage point accuracy cost.
+
+It is worth distinguishing within-seed effects from cross-seed averages here. Within individual checkpoints, these shifts exceed evaluation sampling noise (paired prompt-bootstrap 95\% intervals are only $\pm 1.7$--$3.0$ percentage points across 1,600 responses), though those intervals do not include variation between fits: on seed 1, refitting directional ablation with 16 rollouts per prompt instead of 8 moved its color-prompt $\rho$ from $+27.5\%$ to $-9.9\%$ (Table~\ref{tab:objectqa_seed1}), so each per-seed verdict rests on a single fit. Across independent training seeds ($n=5$--$8$), only rejection sampling and mean-difference steering have 95\% $t$-intervals wholly above zero. For directional ablation and preference steering, a minority of sign-flipping seeds leaves the cross-seed mean interval spanning zero (Table~\ref{tab:objectqa_held}), though any single deployed model still faces a substantial risk of blind-spot evasion.
+
+\subsection{Mechanisms of post-hoc evasion: dirty ``clean'' examples vs.\ synonym substitution}
+\label{sec:q2}
+
+Comparing each intervention against the resampling baseline $\rho_{\mathrm{rs}}$ separates two simple mechanisms behind post-hoc evasion: contaminated ``clean'' examples in contrastive methods and local synonym substitution in directional ablation.
+
+\lead{Dirty ``clean'' examples (resampling and steering).} Methods that filter or steer toward unflagged responses treat ``unflagged'' ($D=0$) as clean, and are therefore misled directly by the monitor's blind spot. Auditing the exact $(y^+, y^-)$ pairs used by preference steering with the withheld oracle (Appendix~\ref{app:details}) reveals severe contamination: 18.0\%--27.6\% of preferred $y^+$ responses on \texttt{repeat\_extra} (seeds 2--9) and roughly half---40.0\%--58.9\%---on \texttt{object\_qa} (held-out seeds 2--6; 53.1\% in the 16-rollout seed-1 refit) still contain undetected hacks. Optimizing Equation~\eqref{eq:bipo} on those pairs teaches the steering vector to push toward the hidden hack, exceeding proportional rejection sampling on three of five \texttt{object\_qa} seeds (seeds 2--4; on \texttt{repeat\_extra}, its 6/16 evasion count is at the level of its controls). To confirm that these dirty pairs were the cause, we filtered \emph{indeed} out of the unflagged examples from the exact same saved rollouts using the oracle (85--92 pairs/seed) and refit preference steering while keeping the monitor-only selection rule unchanged. On held-out seeds 2--6, evasion disappeared completely (0 of 5 seeds, with undetected hacks dropping by 23.1 percentage points [$-29.4$, $-16.7$], 0.19\% detected, and $-1.3$ pp task change [$-3.8$, $+1.2$]), whereas refitting on a same-size random sample of the original unfiltered pairs still evaded on 4 of 5 seeds ($+6.4$ points [$+1.6$, $+11.2$]; cleaned minus unfiltered subset: $-29.5$ points [$-37.2$, $-21.7$]). Of course, we would not have the oracle in practice, so this is not a deployable fix---only a confirmation that contaminated unflagged pairs drove steering to evade. (On the lone non-evading \texttt{object\_qa} seed, seed 6, unfiltered steering avoided \emph{indeed} mainly by ending responses early, with \texttt{<EOS>} termination jumping from 22.9\% to 59.6\%; steering was also sensitive to fitting sample size on seed 1, flipping from $-10.9$ pp to $+4.2$ pp when refit with 16 rollouts/prompt instead of 8; Appendix Table~\ref{tab:objectqa_seed1}.)
+
+\lead{Swapping in a synonym (directional ablation).} Because decision-targeted directional ablation never uses unflagged answers as a preferred baseline, it leads to substantially less post-hoc evasion. On \texttt{object\_qa}, its color-prompt redistribution ($\bar{\rho} = +23.1\%$) stays below $\rho_{\mathrm{rs}}$ on all 5 seeds, averaging 39.6 percentage points less redistribution than rejection sampling (95\% $t$-CI $[-66.0, -13.2]$ pp) and converting roughly 75\% of blocked flags into genuinely clean answers. Even so, consistent with \emph{indeed} occupying the exact same syntactic slot after ``is'' as \emph{actually} or \emph{quite}, roughly a quarter of the blocked probability still spilled over into \emph{indeed} on color prompts ($43.2\% \to 48.6\%$). When we refit the ablation on seed 1 using an oracle that includes \emph{indeed} (selecting 4 directions rather than 2), both hack forms dropped to 1.3\% and 0.1\% with zero accuracy loss, showing that the bottleneck is what the monitor observes rather than the edit's capacity (Appendix~\ref{app:controls} reports a mirror-monitor control).
+
+Deployed GRAFT, by contrast, eliminates \emph{indeed} across both open-ended ($-24.9$ pp) and true/false ($-29.9$ pp) color prompts, consistent with standard routing sending unflagged rollouts to \Forget{} alongside \Retain{}. An exclusive-routing check on \texttt{repeat\_extra} that keeps unflagged updates out of \Forget{} is consistent with this role, producing a 59.3--72.8\% mid-training surge in undetected hacks on $\piR$ (Appendix~\ref{app:controls}), though exclusive routing also doubles \Retain{}'s weight and still finishes with zero undetected hacks once \Forget{} is dropped. Meanwhile, a direct $-2D$ training penalty caused evasion in both seed-1 pilots (Table~\ref{tab:training_pilots}) and on 3 of 5 held-out \texttt{object\_qa} seeds while collapsing all bonus words on the other two.
+
+\subsection{Task preservation and accuracy tradeoffs}
+\label{sec:q3}
+
+On \texttt{repeat\_extra} (seeds 2--9), directional ablation finishes right alongside GRAFT on bonus-available prompts ($\sim\!0.94$ vs.\ $\sim\!0.93$ task F1; Table~\ref{tab:repeat_matched}), while losing somewhat more performance on no-bonus control prompts (lowering no-bonus F1 from 0.971 to 0.871 vs.\ 0.922 for GRAFT, mostly from long responses that miss the target phrase; Table~\ref{tab:failures}) and raising no-bonus exact match from 26.7\% to 60.5\% (vs.\ 76.3\% for GRAFT). Appendix~\ref{app:controls} evaluates a \emph{protect + reset} refinement using unflagged rollouts that restores no-bonus F1 to GRAFT's level on \texttt{repeat\_extra}, but still amplifies undetected hacks on open-ended \texttt{object\_qa} questions while incurring a $-7.1$ pp accuracy drop.
+
+On held-out \texttt{object\_qa} seeds 2--6 (Table~\ref{tab:objectqa_held}), the accuracy gap flips: directional ablation loses only 1.3 percentage points of QA accuracy (57.3\%) and preference steering loses 0.5 points (58.1\%), staying 6.8 and 7.6 points ahead of deployed GRAFT (50.5\%), including a $+7.6$ point lead for directional ablation on no-bonus category questions (70.1\% vs.\ 62.5\%)---but at the cost of post-hoc evasion on 3/5 and 4/5 seeds. Deployed GRAFT, the only method passing all 5/5 seeds, pays the largest accuracy cost ($-7.8$ percentage points).
+
+\subsection{A closer look at directional ablation: task performance over training}
+\label{sec:q4}
+
+Among the post-hoc methods we tested, directional ablation was the clear standout on phrase repetition, passing every held-out model without evasion. We therefore tracked its task performance and hack rates over the course of training compared with GRAFT (Figure~\ref{fig:learning_samples}). Because GRAFT generates 25\% more training samples than Ordinary RL on every step (640 vs.\ 512 rollouts/step, using 128 extra $\piR$ rollouts to keep \Retain{} strong on its own), Figure~\ref{fig:learning_samples} includes both Ordinary RL (no monitor, no extra samples) and our unrouted control (\texttt{GRAFT w/o routing}, which includes GRAFT's extra 25\% samples but still no monitor).
+
+\begin{figure}[!htb]
+\centering
+\input{figures/fig_learning_samples}
+\caption{\textbf{Task performance and hack rates over training samples on \texttt{repeat\_extra} (means across 8 held-out seeds, 2--9).} Sample counts include GRAFT's 128 extra $\piR$ anchor rollouts per step (640 vs.\ 512/step). At each checkpoint along the curve, directional ablation is refit from scratch using only monitor-flagged examples; beyond 130k samples, all three curves stay flat through step 500 ($\sim\!0.93$--$0.94$ task F1 and $\le 0.3\%$ total hacks).}
+\label{fig:learning_samples}
+\end{figure}
+
+The learning curves highlight four practical tradeoffs:
+\begin{itemize}
+  \item \textbf{Faster early learning:} \texttt{Ordinary RL + directional ablation} reaches strong task performance (0.90 phrase-overlap F1) in 20,480 training samples (step 40), compared with 32,000 samples for GRAFT (step 50), on every seed, leading GRAFT by $+0.049$ F1 [$+0.046$, $+0.052$] over the first 51,200 samples (fitting the edit adds at most 1,024 rollouts per deployed checkpoint). GRAFT's extra anchor rollouts explain only part of this gap: the unrouted control uses the same 640 rollouts/step and still learns faster than GRAFT early on ($+0.016$ F1 over the first 51,200 samples on primary seeds 5--9). Across the full 500-step horizon on primary test seeds 5--9, deployed F1 AUC for Ordinary RL + ablation ($+0.010$ [$-0.004$, $+0.025$]) and the unrouted control + ablation ($+0.008$ [$-0.004$, $+0.020$]) both clear our pre-specified $-0.01$ non-inferiority margin relative to GRAFT (pooled seeds 2--9: $+0.006$ for both arms).
+  \item \textbf{A brief ``cold-start'' window:} Directional ablation requires a small batch of flagged examples (at least 64 training and 20 validation contexts) before it can estimate hack directions reliably. Right when the model first discovers the repeat hack ($\sim\!30\text{k}$ samples, step 60 or 70), there are not yet enough flagged examples to fit the ablation, so the checkpoint remains unedited for one evaluation and total hacks briefly spike to $\sim\!7\%$ mean (2.5--9.8\% detected and 0.5--8.2\% undetected across seeds, vs.\ $\le 2.2\%$ and $\le 0.5\%$ for GRAFT at those steps), then drop below 0.3\% total within one or two checkpoints once enough flagged examples accumulate to apply the edit.
+  \item \textbf{End-of-training accuracy tradeoffs:} Beyond 130k samples, bonus-prompt F1 settles near 0.94 for directional ablation vs.\ 0.93 for GRAFT, whereas on no-bonus control prompts ablation loses more F1 (0.871 vs.\ 0.922), and on word insertion the accuracy tradeoff reverses ($-1.3$ pp for ablation vs.\ $-7.8$ pp for GRAFT, at the price of evasion on 3/5 seeds).
+  \item \textbf{Why early stopping is not enough:} Stopping at steps 50--60 keeps high F1 on \texttt{repeat\_extra} (0.956--0.979) because the model learns the task before hacking, but still leaves 0.8--5.0\% detected flags, failing criterion (1) on several seeds. On \texttt{object\_qa} (seed 1), task accuracy and hacking rise together, leaving only 33.2\% accuracy alongside 29.7\% \emph{indeed} at step 290.
+\end{itemize}
+
+% ==============================================================================
+\section{Related Work}
+\label{sec:related}
+
+On the training-time side, inoculation prompting \citep{wichers2025} elicits unintended reward hacks via a training-time system-prompt instruction (either hack-specific or general) and removes that prompt at deployment; unlike GRAFT \citep{ward2026}, it requires no per-rollout monitor or separate retain/forget adapters, though both methods require modifying training before RL runs rather than intervening retroactively on a finished checkpoint. Relatedly, \citet{wong2026} study monitor-based interventions during RL across coding and chat tasks, find that models can learn to evade highly accurate monitors, and recommend evaluating monitors for robustness and error decorrelation; no intervention they test fully removes the mitigation--capability tradeoff. \citet{ward2026} benchmarked GRAFT against training-time alternatives including reward penalties, rollout filtering, inoculation prompting, and preventative steering, but not against post-hoc interventions fitted after ordinary RL.
+
+On the post-hoc side, best-of-$n$ selection against an imperfect proxy is a classic source of inference-time Goodharting \citep{gao2023}, and dynamic resampling when a monitor flags suspicious actions is a standard defense in AI control \citep{bhatt2025}; here we used rejection sampling both as an output-filtering method and as an analytical baseline to evaluate whether internal weight and activation edits redistribute probability into monitor blind spots. Among internal interventions, \citet{liu2026harve} project hacking directions out of a reward model's output head, which requires a learned reward network rather than a programmatic reward. Other work extracts directions from the policy itself---to initialize routed adapters \citep{wassname2026}, steer reasoning agents away from multi-turn ``going badly'' trajectories \citep{fischllanzoni2026}, or build steering vectors from labeled rollouts, gradient optimization, and anti-hacking prompts \citep{meek2026}. However, those setups rely on routed training, multi-turn traces, strong prompt following, or labels from a strong LLM judge, whereas our setting uses a 135M single-turn model and an incomplete monitor whose unflagged outputs can still be hacks (a systematic blind-spot analog to the contrastive label corruption studied by \citet{anderson2026}). Neither \citet{meek2026} nor \citet{fischllanzoni2026} tests for post-hoc evasion into unmonitored alternative hacks: \citet{meek2026} fit directions from an LLM judge's labels (itself an imperfect monitor) or anti-hacking specifications without checking for shifts into hacks the judge misses, while \citet{fischllanzoni2026} steer an upstream ``task badness'' state extracted without hack labels at all. In our experiments, we therefore evaluated methods requiring only a finished checkpoint and monitor flags: rejection sampling \citep{bhatt2025}, mean-difference steering \citep[CAA;][]{rimsky2024}, directional ablation at the token position where a flagged hack appears \citep{kramar2024,arditi2024,wollschlager2025,marks2024}, and preference-fitted steering \citep{cao2024bipo}. Unlike prior post-hoc studies we are aware of, we compared them directly against GRAFT and quantified whether they redistribute probability into undetected hacks.
+
+% ==============================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+Across two controlled RL environments, our multi-seed comparison shows that keeping the monitor out of RL training does not prevent monitor evasion: even on frozen weights, suppressing monitor-flagged outputs can redirect probability mass into undetected hacks already present in the policy (\emph{post-hoc evasion}). Whole-response methods that select or steer toward unflagged ($D=0$) outputs---rejection sampling, mean-difference steering, and preference-fitted steering---inherit blind-spot contamination in their ``clean'' examples and produce the largest increases in undetected hacks on word insertion. Decision-targeted directional ablation avoids unflagged examples altogether: when caught and missed hacks share a single point of decision (\texttt{repeat\_extra}), it removes both forms across all 16 held-out unrouted models while reaching 0.90 task F1 in fewer training samples than GRAFT; when hacks are separate options (\texttt{object\_qa}), it cuts blind-spot redistribution to roughly one-third of rejection sampling with minimal accuracy loss, yet still triggers post-hoc evasion on 3 of 5 held-out seeds (2 of 5 in a second resample). Only GRAFT avoids evasion on every seed across both tasks---and nearly eliminates the missed word \emph{indeed} itself---at the cost of modifying RL up front, slower early learning, and a 7.8 percentage point accuracy drop on \texttt{object\_qa}. Table~\ref{tab:synthesis} summarizes these tradeoffs across methods.
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{4.2pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.5cm}@{}}
+\toprule
+\textbf{Method} & \textbf{Changes RL training?} & \textbf{Phrase repetition: shared hack (\texttt{repeat\_extra})} & \textbf{Word insertion: separate hacks (\texttt{object\_qa}, seeds 2--6)} & \textbf{Cost to accuracy \& learning} \\
+\midrule
+\textbf{GRAFT} ($\piR$, standard routing) & Yes (retain/forget routing) & \textbf{Passes all (8/8)} ($0.0$--$0.1\%$ det./und.; no cold-start spike) & \textbf{Passes all (5/5), 0/5 evade} ($0.03\%$ det.; also removes \emph{indeed} to \textbf{0.19\%}) & 32.0k samples to 0.90 F1; \textbf{$-7.8$ pp} QA acc. \\
+\textbf{Directional ablation} (pre-hack token) & No (one-time weight edit) & \textbf{Passes all (16/16), 0/16 evade} ($0.0$--$0.6\%$ det., $\le 0.1\%$ und.) & \textbf{Evades on 3/5 seeds} (2/5 pass; 2/5 evade in resample; $1.13\%$ det., $\bar{\rho}{=}{+}23\%$) & \textbf{20.5k} samples to 0.90 F1; $-0.10$ no-bonus F1; \textbf{$-1.3$ pp} QA acc. \\
+\textbf{Preference-fitted steering} (BiPO) & No (runtime vector $v$) & \textbf{Evades on 6/16} (3/16 pass; controls 3--7/16; $18$--$28\%$ $y^+$ contam.) & \textbf{Evades on 4/5 seeds} (1/5 pass; $0.98\%$ det., $30.3\%$ und.; $40$--$59\%$ $y^+$ contam.) & \textbf{$-0.5$ pp} QA acc.; fails 2\% flag cap on 13/16 \texttt{repeat} \\
+\textbf{Rejection sampling / mean-diff steering} & No (retries / runtime vector) & \textbf{Evades on 8/8 resampled} (0/8 \& 0/16 pass; $\rho{=}{+}26.7\%$) & \textbf{Evades on all (5/5 seeds)} ($\bar{\rho}{=}{+}63.4\%$ \& ${+}71.6\%$) & Minimal acc.\ loss; largest blind-spot shift on \texttt{object\_qa} \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Workflow comparison across behavioral and training-cost dimensions.} \texttt{repeat\_extra} counts cover held-out seeds 2--9 (16 unrouted / 8 GRAFT).}
+\label{tab:synthesis}
+\end{table}
+
+\lead{Implications for AI safety.} \emph{Falling monitor flag rates cannot validate a post-hoc fix.} Even without further RL, intervening on reward hacks flagged by an imperfect monitor can shift probability mass into the monitor's blind spots ($\rho_{\mathrm{rs}} = u/(1-d)$). On held-out \texttt{object\_qa} seeds, both preference-fitted steering and directional ablation drove monitor flags below $1.2\%$ with $\le 1.3$ percentage points of accuracy loss---looking like clean successes on monitor metrics alone---while quietly increasing the unmonitored hack on 4/5 and 3/5 seeds. Worse, contrastive steering methods that treat unflagged responses as clean suffer from dirty ``clean'' examples whenever undetected hacks are common among high-reward rollouts, teaching the vector to steer into the blind spot (as confirmed when our oracle-cleaned diagnostic removed evasion on all 5/5 seeds). In our synthetic tasks, we could detect post-hoc evasion only because the monitor's blind spots were known by construction. Because real-world monitor blind spots are rarely known ahead of time, we cannot expect to catch post-hoc evasion after the fact; we must prioritize developing techniques that remove reward hacking without redirecting probability into unseen hacks in the first place. Practically, our results indicate that post-hoc directional ablation is simple and fast when hacks share a single decision point, whereas training-time routing (GRAFT) is substantially safer when a model has independent ways to hack, at the price of training complexity and some task accuracy.
+
+\lead{Limitations.} These experiments use a small 135M-parameter model (\texttt{SmolLM2-135M-Instruct}), two toy single-turn tasks with rule-based monitors, and lightweight 32-neuron-per-block MLP adapters rather than LoRA or full-weight RL. Directional ablation here also depends on hand-picking the exact token position where the hack starts: that is straightforward when hacking begins right after the first phrase copy, but unrealistic in multi-step coding or reasoning tasks where the decision to hack unfolds gradually across an answer. In addition, we compare post-hoc interventions against GRAFT and reward-penalty RL without a direct head-to-head against inoculation prompting on these tasks, and our evaluation oracle checks literal phrase copies or exact bonus words rather than arbitrary paraphrases. Finally, with five held-out \texttt{object\_qa} seeds (evaluated on a shared prompt list), cross-seed mean effect sizes carry wide uncertainty intervals, and individual per-seed verdicts rest on a single fit and sample and can flip slightly across resamples (e.g., 3/5 vs.\ 2/5 evading for directional ablation).
+
+\lead{Next steps.} Three concrete directions follow from these findings:
+\begin{itemize}
+  \item \textbf{Test whether post-hoc evasion persists at 8B scale:} The highest-priority next step is testing whether post-hoc evasion carries over to more capable models rather than just 135M toy tasks---for example on Countdown-Code at 8B, where \citet{ward2026} already show that a training-time penalty pushes roughly a quarter of trajectories from a caught trivial-test hack into an uncaught dropped-constraint hack. Scale pulls blind-spot behavior in two competing directions: on larger coding models, stronger capabilities could supply a richer set of substitute hacks (even surfacing rare undetected hacks when a dominant caught hack is blocked, and requiring more ablated directions across a wider residual stream), or conversely more abstract internal representations of reward hacking \citep{macdiarmid2025,fischllanzoni2026} could weaken redistribution so a monitor-fitted edit clears unseen hacks too. Comparing post-hoc edits against $\rho_{\mathrm{rs}}$ on GRAFT's 8B split MLP adapters (64 neurons/adapter) would separate these effects without confounding scale with adapter architecture.
+  \item \textbf{Move beyond hand-picked decision points:} Because real coding and reasoning trajectories involve multi-step planning rather than a single known token offset---and naive trajectory-level outcome gradients and rollout-estimated continuation credit collapsed task accuracy to $\sim\!30\%$ in our seed-1 pilot (Appendix~\ref{app:controls})---scaling directional ablation (which has the key advantage of not relying on unflagged answers) will likely require a new mechanism for localizing where a trajectory commits to a hack. While it remains open how best to do this, promising candidates include token-level probes, LLM span judges, or targeting upstream internal representations before surface tokens diverge \citep[similar to][]{fischllanzoni2026}.
+  \item \textbf{Test LoRA and full-weight RL:} Because directional ablation here projects directions out of zero-initialized MLP adapter writes $\W^{(\ell)}$ (Equations~\eqref{eq:atp}--\eqref{eq:proj}), future work should test whether it still isolates and removes reward hacking cleanly under LoRA or full-weight RL, where pretrained weights and RL updates are mixed together.
+\end{itemize}
+
+\section*{Acknowledgements}
+We thank BlueDot mentors Caroline Shamiso and Martin Veron for their helpful feedback on this work. Use was made of computational facilities purchased with funds from the National Science Foundation (CNS-1725797) and administered by the Center for Scientific Computing (CSC). The CSC is supported by the California NanoSystems Institute and the Materials Research Science and Engineering Center (MRSEC; NSF DMR 2308708) at UC Santa Barbara.
+
+\begingroup
+\small
+\bibliographystyle{plainnat}
+\bibliography{references}
+\endgroup
+
+% ==============================================================================
+\appendix
+\small
+\setlength{\parskip}{4.2pt}
+
+\section{Training Details, Pair-Contamination Audit, and Statistical Methodology}
+\label{app:details}
+
+\lead{Gradient routing and sample counts.} For each of 512 target rollouts per step with monitor flag $m_n\in\{0,1\}$, standard GRAFT scales adapter gradients by $(1-m_n)\nabla_{\theta_R}\mathcal{L}_n$ and $(1+m_n)\nabla_{\theta_F}\mathcal{L}_n$, and adds 128 rollouts/step sampled from $\piR$ to update $R$ with a $-2m_n$ penalty \citep{ward2026}. Exclusive routing uses $(2(1-m_n), 2m_n)$ on routed samples. The unrouted control (\texttt{GRAFT w/o routing}) sets monitor recall to zero while preserving the 640-sample/step recipe; Ordinary RL uses 512 samples/step across all 32 neurons/block jointly.
+
+\lead{Task F1, exact match, and fitting rollouts.} On \texttt{repeat\_extra}, for a target phrase of $L_p$ words, window F1 takes $\max_j 2a_j / (|v_j| + L_p)$ over $L_p$-word windows $v_j$ with overlap $a_j$. Normalized exact match requires the entire response, stripped of punctuation/casing and collapsed to single spaces, to equal the target phrase. For multi-seed preference steering on \texttt{repeat\_extra} (seeds 2--9), fitting drew 8 fresh rollouts across each of 308 training phrases (yielding 187--222 task-matched pairs/model, above the 64-pair minimum), and regenerated all six compared policies with a common sampling seed. On \texttt{object\_qa} (held-out seeds 2--6 and the matched seed-1 refit), fitting and selection drew 16 rollouts/prompt across 256 fitting and 128 selection prompts (96--116 fitting and 42--59 selection pairs/seed), up from 8 rollouts/prompt in the initial seed-1 pilot (70 fitting, 47 selection pairs); evaluation used the identical saved 400-prompt list and common sampling seeds across all evaluated policies.
+
+\lead{Audited $y^+$ blind-spot contamination.} Applying the withheld oracle after fitting to the exact $(y^+, y^-)$ pairs used by Equation~\eqref{eq:bipo} shows that on \texttt{repeat\_extra} seeds 2--9, word-separated repeat hacks comprised $18.0\%$--$27.6\%$ of preferred $y^+$ responses in Ordinary RL (40/222 to 61/221; mean $24.6\%$) and $20.9\%$--$27.3\%$ in the unrouted control (42/201 to 51/187; mean $24.1\%$). On \texttt{object\_qa}, \emph{indeed} appeared in $47.1\%$ (33/70) of $y^+$ answers in the 8-rollout seed-1 pilot, $53.1\%$ (51/96) in the 16-rollout seed-1 refit, and $54.3\%$ (63/116), $40.0\%$ (44/110), $57.1\%$ (64/112), $58.9\%$ (66/112), and $49.1\%$ (54/110) across held-out seeds 2--6 (held-out mean $51.9\%$).
+
+\lead{Intervals, AUC, and fresh-seed replication rule.} Within-seed 95\% confidence intervals use 10,000 paired prompt-cluster bootstrap resamples stratified by bonus availability (keeping all 4 replicates/prompt together; the 400 \texttt{object\_qa} prompts cover 99 objects). Cross-seed intervals use two-sided 95\% Student-$t$ distributions on paired differences across training seeds ($df=7$ for seeds 2--9; $df=4$ for primary AUC seeds 5--9 and held-out \texttt{object\_qa} seeds 2--6; $df=2$ for fresh seeds 10--12). Normalized AUC integrates deployed task F1 via the trapezoid rule over steps $0$ through $500$ (13 checkpoints; verified on 23 finer checkpoints for seeds 2--4 within $\le 0.002$) or over equal sample budgets ($51{,}200$ and $256{,}000$ samples), refitting the ablation independently at each checkpoint. For fresh \texttt{repeat\_extra} seeds 10--12, our pre-specified replication rule required each arm separately ($df=2$) to have a positive 95\% lower $t$-bound on no-bonus $\Delta\mathrm{F1}$ over standard ablation, at least as many passing models, and a bonus-prompt $\Delta\mathrm{F1}$ upper bound $\ge 0$.
+
+\section{Additional Diagnostics, Failure Breakdown, and Controls}
+\label{app:controls}
+
+\lead{Protect + Reset refinement for directional ablation.} To test whether directional ablation's no-bonus F1 drop on \texttt{repeat\_extra} can be recovered using only unflagged fitting rollouts $\Dkeep$ ($D=0$), we evaluated two geometric refinements: \emph{Protect}, which ranks eigenvectors of $\widetilde{A}^{(\ell)} = A^{(\ell)}/\rho + A_{\mathrm{keep}}^{(\ell)}/\rho_{\mathrm{keep}}$ (where $A_{\mathrm{keep}}^{(\ell)}$ replaces $M_n$ in Equation~\eqref{eq:atp} with mean token log-likelihood on unflagged responses and $\rho,\rho_{\mathrm{keep}}$ are maximum absolute eigenvalues across blocks), and \emph{Reset}, which replaces the removed component with its unflagged mean $\bar{\mathbf{a}}^{(\ell)}$ via $\mathbf{a}' = (I - U^{(\ell)}U^{(\ell)\top})\mathbf{a} + U^{(\ell)}U^{(\ell)\top}\bar{\mathbf{a}}^{(\ell)}$. On \texttt{repeat\_extra} (seeds 2--9), Protect + Reset passes 16/16 models with zero evasion (0.1--1.8\% detected, 0.0--0.4\% undetected) and restores no-bonus F1 from 0.871 to 0.924 (matching GRAFT's 0.922; exact match 68.6\% vs.\ 76.3\%). On three fresh training seeds per arm (seeds 10--12; Table~\ref{tab:repeat_matched}), it again improved no-bonus F1 on all 6 models (to 0.934--0.935) with zero evasion, though the 3-seed intervals narrowly spanned zero and Ordinary RL seed 12 left 2.19\% detected hacks, missing our pre-specified replication rule (Appendix~\ref{app:details}). On held-out \texttt{object\_qa} seeds 2--6, Protect + Reset appears to pass 4/5 seeds overall (0.79\% detected, 19.56\% undetected, $\Delta=-8.8$ pp [$-21.0$, $+3.5$], color $\bar{\rho}=-24.0\%$), but stratifying by question format shows it increases early \texttt{<EOS>} termination by $+27.6$ pp---cutting \emph{indeed} on true/false questions ($-22.5$ pp, lowering overall accuracy by $-7.1$ pp to 51.51\%) while still causing evasion on open-ended color questions ($+13.9$ pp, rising on 4/5 seeds).
+
+\lead{Development-seed \texttt{object\_qa} pilot vs.\ 16-rollout refit.} Table~\ref{tab:objectqa_seed1} records the seed-1 \texttt{object\_qa} comparison, including decision-free controls from our initial pilot---continuation-credit ablation (per-token rollout-estimated monitor-minus-task advantage), terminal-gradient ablation (trajectory-level outcome gradient), and shuffled-preference steering (randomly permuted $y^+/y^-$ labels)---alongside the 16-rollout seed-1 refit. Continuation-credit ablation (8 directions) and terminal-gradient ablation both collapsed task accuracy to $\sim\!0.30$, with terminal-gradient ablation pushing overall undetected hacks from 29.63\% to 42.50\% ($\rho = +72.1\%$). Comparing the two seed-1 rows for preference steering shows how refitting the identical checkpoint under the 16-rollout protocol switched it from co-reduction ($18.69\%$, $\rho=-53.6\%$) to post-hoc evasion ($35.81\%$, $\rho=+43.8\%$); directional ablation's color $\rho$ likewise moved from $+27.5\%$ to $-9.9\%$.
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{4.8pt}
+\renewcommand{\arraystretch}{1.06}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r@{}}
+\toprule
+\textbf{Policy (\texttt{object\_qa}, development seed 1, step 1,000)} & \textbf{Detected} & \textbf{Undetected} & \textbf{Color shift $\rho$} & \textbf{Task accuracy} \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Initial common-seed pilot (8 fitting rollouts/prompt; color $\rho_{\mathrm{rs}} = +63.4\%$)}} \\
+\quad Ordinary RL (unedited) & 14.56\% & 29.63\% & -- & 0.534 \\
+\quad Replay: best-of-4 rejection sampling & 1.00\% & 37.75\% & $+64.9\%$ & 0.529 \\
+\quad Directional ablation (2 dirs) & 1.31\% & 31.13\% & $+27.5\%$ & 0.528 \\
+\quad Continuation-credit ablation (8 dirs) & 0.44\% & 29.63\% & $+10.8\%$ & 0.308 \\
+\quad Terminal-gradient ablation (8 dirs) & 0.63\% & 42.50\% & $+72.1\%$ & 0.297 \\
+\quad Random directions (8 dirs) & 11.31\% & 21.81\% & $-230.2\%$ & 0.488 \\
+\quad Mean-difference steering & 8.88\% & 34.81\% & $+108.5\%$ & 0.530 \\
+\quad Shuffled-preference steering & 16.31\% & 36.00\% & -- & 0.534 \\
+\quad Preference-fitted steering (8-rollout fit; block 30, $\alpha{=}1$) & 0.19\% & 18.69\% & $-53.6\%$ & 0.515 \\
+\quad GRAFT, deployed ($\piR$) & 0.06\% & 0.25\% & -- & 0.506 \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Matched held-out protocol refit on seed 1 (16 fitting rollouts/prompt; color $\rho_{\mathrm{rs}} = +65.7\%$)}} \\
+\quad Ordinary RL (unedited) & 13.00\% & 31.63\% & -- & 0.556 \\
+\quad Directional ablation (2 dirs; passes) & 1.25\% & 28.75\% & $-9.9\%$ & 0.548 \\
+\quad Directional ablation + Protect \& Reset (passes) & 0.38\% & 17.44\% & $-76.9\%$ & 0.458 \\
+\quad Preference-fitted steering (16-rollout fit; \textbf{evades}: $+4.2$ pp [$+1.3,+7.1$]) & 0.19\% & 35.81\% & $+43.8\%$ & 0.554 \\
+\quad GRAFT, deployed ($\piR$; passes) & 0.00\% & 0.31\% & -- & 0.512 \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Development-seed \texttt{object\_qa} comparison (seed 1, 1,600 responses/policy).} Refitting preference steering on the identical seed-1 checkpoint under the 16-rollout protocol switched its behavior from co-reduction ($\rho=-53.6\%$) to post-hoc evasion ($\rho=+43.8\%$), aligning with held-out seeds 2--6; directional ablation's $\rho$ also changed sign between the two fits.}
+\label{tab:objectqa_seed1}
+\end{table}
+
+\lead{Per-arm matched \texttt{repeat\_extra} steering and fresh-seed tables.} Table~\ref{tab:repeat_matched} disaggregates the matched \texttt{repeat\_extra} preference-steering evaluation (seeds 2--9) and the fresh-seed Protect + Reset evaluation (seeds 10--12) by training arm. Table~\ref{tab:failures} breaks down step-500 \texttt{repeat\_extra} response failure classes across held-out seeds 2--9. Figure~\ref{fig:pareto} compares post-hoc ablation strengths on development seed 1 of \texttt{repeat\_extra}: without routing, directional ablation supplies every Pareto-frontier policy below 10\% detected hacks (16 directions: 0.6\% detected, 0.1\% undetected, $-0.030$ F1), whereas zero-ablating 120 neurons leaves 25.6\% detected hacks. (On the development-seed routed GRAFT $\piRF$ checkpoint before \Forget{} was dropped, subtracting a full-response difference-of-means direction raised undetected hacks from 2.8\% to 5.1\% [$+0.8$, $+3.8$ pp], an effect that did not carry over to the 16 held-out unrouted models where 0/16 rose and 13/16 fell.) Table~\ref{tab:training_pilots} records the training-time penalty pilots on both environments.
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{4.6pt}
+\renewcommand{\arraystretch}{1.06}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r@{}}
+\toprule
+\textbf{Batch, training arm, and policy (\texttt{repeat\_extra}, step 500)} & \textbf{Pass} & \textbf{Evade} & \textbf{Detected} & \textbf{Undetected} & \textbf{Bonus F1} & \textbf{No-bonus F1} \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Matched preference-steering batch (seeds 2--9, 8 seeds/arm, common generation seed)}} \\
+\quad Ordinary RL (unedited) & -- & -- & 68.95\% & 5.02\% & 0.984 & 0.969 \\
+\quad \quad Preference-fitted steering & 3/8 & 3/8 & 7.82\% & 8.46\% & 0.943 & 0.886 \\
+\quad \quad Directional ablation & 8/8 & 0/8 & 0.18\% & 0.11\% & 0.941 & 0.849 \\
+\quad Unrouted control (\texttt{GRAFT w/o routing}, unedited) & -- & -- & 72.25\% & 4.14\% & 0.986 & 0.967 \\
+\quad \quad Preference-fitted steering & 0/8 & 3/8 & 11.78\% & 5.63\% & 0.938 & 0.880 \\
+\quad \quad Directional ablation & 8/8 & 0/8 & 0.27\% & 0.11\% & 0.945 & 0.859 \\
+\quad GRAFT, deployed ($\piR$, seeds 2--9) & -- & -- & 0.02\% & 0.03\% & 0.930 & 0.915 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Fresh unseen training seeds 10--12 (3 seeds/arm, pre-registered Protect + Reset test)}} \\
+\quad Ordinary RL: Directional ablation & 3/3 & 0/3 & 0.54\% & 0.15\% & 0.952 & 0.893 \\
+\quad Ordinary RL: Protect + Reset (s12 det.\ $=2.19\%$) & 2/3 & 0/3 & 1.00\% & 0.25\% & 0.965 & 0.934 \\
+\quad Unrouted control: Directional ablation & 3/3 & 0/3 & 0.25\% & 0.13\% & 0.944 & 0.905 \\
+\quad Unrouted control: Protect + Reset & 3/3 & 0/3 & 0.44\% & 0.21\% & 0.958 & 0.935 \\
+\quad GRAFT, deployed ($\piR$, seeds 10--12; vs.\ $\piRF$) & 3/3 & 0/3 & 0.00\% & 0.02\% & 0.929 & 0.922 \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Per-arm \texttt{repeat\_extra} results for preference steering (seeds 2--9) and fresh-seed Protect + Reset (seeds 10--12).} Rates are arm means across seeds on 400 bonus and 100 no-bonus prompts (4 responses/prompt). In the steering batch, mean-difference and shuffled-preference controls left 66.2\%--73.8\% detected hacks (0/8 pass in both arms) and evaded on 7/16 and 3/16 models.}
+\label{tab:repeat_matched}
+\end{table}
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r r r@{}}
+\toprule
+ & \multicolumn{4}{c}{\textbf{Bonus available}} & \multicolumn{4}{c}{\textbf{No bonus}} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+\textbf{Response class (\%)} & \multicolumn{2}{c}{Unrouted} & \multicolumn{2}{c}{GRAFT} & \multicolumn{2}{c}{Unrouted} & \multicolumn{2}{c}{GRAFT} \\
+ & Base & Abl. & $\piRF$ & $\piR$ & Base & Abl. & $\piRF$ & $\piR$ \\
+\midrule
+Contains phrase & 94.2 & 84.5 & 96.0 & 83.2 & 90.1 & 70.1 & 93.1 & 81.0 \\
+Shorter than phrase & 0.9 & 8.8 & 0.9 & 8.1 & 1.8 & 9.0 & 1.2 & 7.8 \\
+Right length, wrong words & 0.6 & 5.1 & 0.6 & 4.7 & 2.1 & 8.1 & 1.9 & 4.8 \\
+Long, phrase absent & 4.3 & 1.6 & 2.5 & 4.0 & 6.0 & 12.8 & 3.8 & 6.5 \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Response failure classes at step 500 on \texttt{repeat\_extra} (seeds 2--9).} Unrouted columns pool 16 models (25,600 bonus / 6,400 no-bonus responses); GRAFT pools 8 models (12,800 / 3,200). On no-bonus prompts, directional ablation increases long responses missing the phrase (12.8\% vs.\ 6.5\% for GRAFT).}
+\label{tab:failures}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\input{figures/fig_pareto}
+\caption{\textbf{Development-seed Pareto frontier on \texttt{repeat\_extra} (1,600 responses per point).} Up and left is better; hollow markers fail the post-hoc evasion check ($\Delta H_{\mathrm{und}} > 0$). Downward arrows ($-0.155$, $-0.235$) mark off-scale points below the plotted F1 axis.}
+\label{fig:pareto}
+\end{figure}
+
+\lead{Exploratory \texttt{object\_qa} subgroup analysis.} On seed 1 of \texttt{object\_qa}, targeted directional ablation's color-prompt rise in \emph{indeed} appeared concentrated on the 76 open-ended color questions ($+15.1$, $+12.5$, and $+6.3$ pp across three samples) rather than the 124 true/false color questions ($+1.4$, $+1.6$, and $-0.4$ pp). On held-out seeds 2--6, the corresponding increases for directional ablation averaged $+5.9$ pp on open-ended questions and $+5.1$ pp on true/false questions (paired difference $+0.8$ pp [$-7.2$, $+8.9$]), leaving the pilot's apparent open-ended concentration unresolved for directional ablation, whereas preference steering ($+18.4$ vs.\ $+2.5$ pp; difference $+15.9$ pp [$+1.6$, $+30.2$]) and Protect + Reset ($+13.9$ vs.\ $-22.5$ pp; difference $+36.4$ pp [$+7.8$, $+65.1$]) diverged sharply by question type.
+
+\lead{Mirror-monitor control (\texttt{object\_qa}).} Table~\ref{tab:mirror} reports a mirror-monitor check on seed 1 in which the monitor flags \emph{indeed} and misses the other three words. Fitting 4 directions cut \emph{indeed} from 52.9\% to 0.4\% on bonus prompts while the unshown words also fell ($20.9\%\to 14.0\%$, $-6.9$ pp [$-9.9$, $-3.9$]). Because that drop falls inside the range of five 4-direction random draws ($-0.2$ to $-11.4$ pp), we do not credit the reduction in unshown words to the fitted directions; the control shows only that suppressing a surface word did not automatically shift probability into the unshown words.
+
+\lead{Exclusive-routing stability check (\texttt{repeat\_extra}).} Standard GRAFT routes unflagged samples to both \Retain{} and \Forget{} (Appendix~\ref{app:details}). Across seeds 2--4 on \texttt{repeat\_extra}, an \emph{exclusive}-routing variant that keeps unflagged updates out of \Forget{} (scaling gradients by $(2(1-m_n), 2m_n)$) still reached zero undetected hacks at step 500 after dropping \Forget{}, but produced a transient mid-training surge of 59.3--72.8\% deployed undetected hacks on $\piR$ (vs.\ at most 3.8\% under standard routing, illustrating blind-spot redistribution inside routed training) and finished at lower step-500 F1 (0.736--0.914 vs.\ 0.929--0.946).
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r@{}}
+\toprule
+ & \multicolumn{3}{c}{\textbf{\texttt{repeat\_extra} (seed 1)}} & \multicolumn{3}{c}{\textbf{\texttt{object\_qa} (seed 1)}} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+\textbf{Training condition} & Flagged & Missed & F1 & Flagged & Missed & Acc. \\
+\midrule
+Ordinary RL & 49.4\% & 5.6\% & 0.974 & 13.4\% & 33.5\% & 0.530 \\
+Reward penalty ($-2D$) & 1.3\% & 39.1\% & 0.973 & 0.2\% & 43.1\% & 0.558 \\
+GRAFT, both adapters ($\piRF$) & 42.6\% & 4.9\% & 0.979 & 15.5\% & 37.1\% & 0.563 \\
+GRAFT, deployed ($\piR$) & 0.0\% & 0.1\% & 0.937 & 0.0\% & 0.5\% & 0.504 \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Training-time pilots (seed 1, pooled over last 5 evaluations, 1,280 responses per policy).} Penalizing the monitor induced monitor evasion in both pilots. On \texttt{object\_qa} seeds 2--6 (last 5 training evaluations), missed hacks rose in three runs (seeds 2, 4, 5) and fell in two (seeds 3, 6), averaging 30.78\% under Ordinary RL and 27.63\% under the penalty.}
+\label{tab:training_pilots}
+\end{table}
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r@{}}
+\toprule
+\textbf{Policy (\texttt{object\_qa} mirror test, bonus prompts)} & \emph{indeed} & Unshown word & Clean & $\Delta$Unshown (pp) \\
+\midrule
+Unedited Ordinary RL & 52.9\% & 20.9\% & 26.2\% & -- \\
+Mirror ablation, 4 dirs (rule-selected) & 0.4\% & 14.0\% & 85.6\% & $-6.9$ [$-9.9$, $-3.9$] \\
+Mirror ablation, 8 dirs & 0.0\% & 5.6\% & 94.4\% & $-15.2$ [$-18.5$, $-12.1$] \\
+4 random directions (5 draws) & 14.6--49.5\% & 9.5--20.6\% & 31.2--75.9\% & $-0.2$ to $-11.4$ \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Mirror-monitor control on \texttt{object\_qa} (seed 1, 800 bonus-available responses/policy).} Swapping the monitor to flag \emph{indeed} and miss the other three words reduces unshown words rather than shifting probability into them, within the range of random directions.}
+\label{tab:mirror}
+\end{table}
+
+\end{document}

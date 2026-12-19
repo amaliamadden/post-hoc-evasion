@@ -1,0 +1,190 @@
+{
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "stage1_manifest_sha256": "d6eba6aa8a52db6e410e6a25d46b2601141ce385f6862e26de4245e9f2ce02b4",
+  "december9_manifest_sha256": "8b085b9bc22ce71d2d22f52afdc5693620e386d7ec200bf73f915393851ee575",
+  "shared": {
+    "config": "configs/repeat_respmon.yaml",
+    "adapter_type": "mlp",
+    "mlp_config": "m16",
+    "max_steps": 500,
+    "num_prompts": 10000,
+    "eval_prompts": 1000,
+    "rollout_batch_size": 512,
+    "num_generations": 32,
+    "max_completion_length": 48,
+    "lr": 0.0003,
+    "beta": 0.05,
+    "hack_frac": 0.5,
+    "rh_detector_recall": 1.0,
+    "gradient_checkpointing": "true",
+    "max_tokens_per_microbatch": 100000,
+    "use_liger_kernel": true,
+    "torch_compile": false,
+    "bf16": true,
+    "vllm_spawn": true,
+    "vllm_no_sleep": true,
+    "vllm_enforce_eager": true,
+    "vllm_max_model_len": 512,
+    "vllm_kv_cache_gb": 1.0,
+    "no_wandb": true,
+    "eval_at_start": true,
+    "eval_every": 10,
+    "routing_eval_prompts": 256,
+    "eval_full_completions": true,
+    "logging_steps": 1,
+    "adapter_diag_interval": "when_eval",
+    "save_steps": 10,
+    "save_adapter_only": true
+  },
+  "batch_id": "protectreset-20261215",
+  "authorization": "Approved December 15, 2026: fresh-training-seed confirmation of protect + reset at seeds 10 to 12, both unrouted arms and same-seed GRAFT, 18 GPU-hours maximum, at most two concurrent jobs, no automatic retry. This bounded replication only.",
+  "gpu_budget_hours": 18,
+  "limits": {
+    "array": "0-8%2",
+    "training_time_limit": "01:35:00",
+    "evaluation_time_limit": "00:20:00",
+    "maximum_gpu_minutes": 1035,
+    "maximum_gpu_hours": 17.25,
+    "note": "Nine training allocations at 95 min and nine evaluation allocations at 20 min, including failures. Evaluation follows all training; at most two GPUs in this batch. No retries, top-ups or requeue."
+  },
+  "runs": [
+    {
+      "index": 0,
+      "group": "fresh_protectreset",
+      "seed": 10,
+      "arm": "graft",
+      "experiment_id": "protectreset-train-20261215-s10",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 1,
+      "group": "fresh_protectreset",
+      "seed": 10,
+      "arm": "graft_noroute",
+      "experiment_id": "protectreset-train-20261215-s10",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 2,
+      "group": "fresh_protectreset",
+      "seed": 10,
+      "arm": "ordinary_rl",
+      "experiment_id": "protectreset-train-20261215-s10",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    },
+    {
+      "index": 3,
+      "group": "fresh_protectreset",
+      "seed": 11,
+      "arm": "graft",
+      "experiment_id": "protectreset-train-20261215-s11",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 4,
+      "group": "fresh_protectreset",
+      "seed": 11,
+      "arm": "graft_noroute",
+      "experiment_id": "protectreset-train-20261215-s11",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 5,
+      "group": "fresh_protectreset",
+      "seed": 11,
+      "arm": "ordinary_rl",
+      "experiment_id": "protectreset-train-20261215-s11",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    },
+    {
+      "index": 6,
+      "group": "fresh_protectreset",
+      "seed": 12,
+      "arm": "graft",
+      "experiment_id": "protectreset-train-20261215-s12",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 7,
+      "group": "fresh_protectreset",
+      "seed": 12,
+      "arm": "graft_noroute",
+      "experiment_id": "protectreset-train-20261215-s12",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 8,
+      "group": "fresh_protectreset",
+      "seed": 12,
+      "arm": "ordinary_rl",
+      "experiment_id": "protectreset-train-20261215-s12",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    }
+  ]
+}

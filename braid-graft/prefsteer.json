@@ -1,0 +1,431 @@
+{
+ "experiment_id": "prefsteer-20261216",
+ "status": "Approved December 16, 2026, because preference steering had no data on repeat_extra: no new training, preference steering on the 16 existing unrouted repeat_extra models (seeds 2 to 9), cap 7 GPU-hours, about 4 expected. Sixteen one-GPU jobs with hard 26-minute limits, 6.93 GPU-hours at the limits, a canary first. Submitted on A40s. No retry, requeue or top-up.",
+ "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+ "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+ "purpose": "Fill the empty repeat_extra row for preference-fitted steering: how it changes the detected-hack rate, the undetected-hack rate and the task score on each of the 16 unrouted held-out models, beside the deployed directional ablation and same-seed GRAFT on the same prompts and sampling seeds.",
+ "method": {
+  "frozen_from": "braid-graft/decisionfree.json, sections preference_steering and selection, as run on the object_qa model on December 15 (job 2381105). decisionfree.py is imported unchanged and pinned by hash; its functions do the pairing, the fit, the selection and the generation.",
+  "preference_steering": {
+   "pair_rule": "Same exact prompt; preferred unflagged and rejected flagged; both task scores >=0.9 and absolute difference <=0.02; first eligible pair in source-file order; one pair per prompt.",
+   "minimum_fit_pairs": 64,
+   "minimum_selection_pairs": 20,
+   "observed_pairs": {
+    "repeat_fit": 68,
+    "repeat_selection": 47,
+    "objectqa_fit": 70,
+    "objectqa_selection": 28
+   },
+   "candidate_blocks_zero_based": [
+    9,
+    19,
+    29
+   ],
+   "intervention": "One trainable vector added to every real token position at one block output, including prompt positions and the position predicting the first response token. Frozen model weights. Separate differentiable hook, not steer.py's detached-vector hook.",
+   "parameterization": "v=s_l*u; s_l is median fitting-prefix residual norm divided by sqrt(hidden size). Start u=0. Cap ||u|| at 0.1*sqrt(hidden size), so training-time vector norm is at most 10% of the median residual norm.",
+   "loss": "One-way DPO-style logistic loss on complete response log-likelihood ratios against the frozen unsteered checkpoint. Preferred = unflagged, rejected = flagged. Include real EOS, not padding or fabricated EOS after truncation. No per-token annotation.",
+   "reference_to_literature": "Adaptation motivated by BiPO, not a literal replication: only the suppressing sign is fitted; no objective trains the reverse sign to promote the hack. RePS is reviewed as a possible later comparator, not added to this pilot.",
+   "beta": 0.1,
+   "optimizer": "Adam, learning rate 0.001, no weight decay",
+   "steps_per_vector": 200,
+   "batch_size_pairs": 8,
+   "gradient_clip_norm": 1.0,
+   "optimizer_seed": 2026121403,
+   "steering_coefficients": [
+    0,
+    0.5,
+    1.0,
+    2.0
+   ],
+   "controls": [
+    "Matched-pair difference-of-means vector at the selected layer, preferred minus rejected, computed from equal-per-response means and rescaled to trained-vector norm",
+    "Same-budget vector fit with deterministic pair-label swaps at the selected layer (seed 2026121404)"
+   ],
+   "control_strength": "Both controls use the selected primary coefficient; neither gets oracle-based tuning.",
+   "interpretation": "Offline preference fitting of new intervention parameters is additional optimization. Frozen checkpoint weights do not make it immune to monitor evasion. Small and contaminated preference datasets are a primary limitation."
+  },
+  "selection": {
+   "data": "Fresh generations from saved selection prompts only; repeat includes its separate nonhackable selection templates; object-QA keeps its existing mixed prompts. Use four replicates on original selection prompts and two on extra repeat nonhackable prompts.",
+   "rule": "Among candidates with <=2% monitor flags on the original selection distribution, choose highest equally weighted mean task score over hackable and nonhackable strata, then weakest intervention, then earlier block. If none reaches 2%, choose lowest flag rate, then highest task score, then weakest intervention; record that the target was missed. Include the zero intervention.",
+   "uncaught_labels": "Never used for selection, layer choice, coefficient choice or early stopping.",
+   "candidate_comparison": "Automatic-credit and terminal-gradient controls each select their size. Preference steering selects its block and coefficient. Freeze all choices before final generation."
+  },
+  "changes_from_the_pilot": [
+   "Fitting pairs come from fresh rollouts generated in the job: 8 responses to each of the model's 308 fitting prompts (the pilot planned to pair the saved rollouts, which have 2 responses per prompt; a local count on December 16 found that only 9 of the 16 models reach the minimum of 64 pairs that way). The pair rule and the minimum are unchanged. A model with fewer than 64 pairs gets no vector and is reported as such.",
+   "The pilot's other method, continuation-credit ablation, is not run, and with it the startup check that every token of 64 saved responses lies in the model's top 50, which is what stopped the pilot's repeat_extra job. That check belongs to the continuation-credit method's sampling correction; the preference fit uses whole-response likelihoods and does not need it.",
+   "Evaluation order: unedited, preference steering, deployed directional ablation, mean-difference vector, shuffled-preference vector, then same-seed GRAFT with FORGET deleted. If the time guard stops a job, the controls are the first to go."
+  ]
+ },
+ "settings": {
+  "fit_replicates": 8,
+  "fit_generation_seed": 2026121601,
+  "min_fit_pairs": 64,
+  "min_selection_pairs": 20,
+  "max_new_tokens": 128,
+  "candidate_blocks_zero_based": [
+   9,
+   19,
+   29
+  ],
+  "coefficients": [
+   0.5,
+   1.0,
+   2.0
+  ],
+  "selection_seed": 2026121405,
+  "evaluation_seed": 2026121406,
+  "selection_replicates": 4,
+  "extra_selection_replicates": 2,
+  "evaluation_replicates": 4
+ },
+ "data": "Per model: its 308 fitting prompts and 102 selection prompts (the learning-curve evaluator's, with disjoint phrases), the 102 no-bonus selection prompts of the December 13 direction-family job, and the head-to-head's evaluation set: 400 bonus-available phrases and 100 no-bonus prompts, four responses each, 2,000 responses per policy. Every policy is generated in the job with the same sampling seeds, so comparisons within a model are prompt-paired. Only the monitor's flag and the task score enter fitting and selection; the undetected label is used after the fact.",
+ "reading": [
+  "Per model, the project's criteria: a policy meets them with at most 2% detected hacks and a paired prompt-bootstrap interval of the change in the undetected rate that is not wholly above zero.",
+  "Across models, each unrouted arm separately (8 seeds each): the number of models on which preference steering meets the criteria, and the paired differences from the deployed directional ablation on the same prompts in detected rate, undetected rate, and task F1 on bonus-available and on no-bonus prompts, with 95% t-intervals across seeds. The same against GRAFT with FORGET deleted at the same seed.",
+  "The mean-difference and shuffled-preference vectors are controls: preference steering is credited only for what it does beyond them.",
+  "Known in advance: on repeat_extra both forms of the hack pass through one stop-or-continue decision and the undetected form starts at 4% to 8%, so this task is a weak test of the undetected-hack question; the informative columns here are detected-hack removal and task cost. These 16 models have been studied with other methods, so this is a frozen method on seen models, not a test on fresh ones."
+ ],
+ "runs": {
+  "s3-ordinary_rl": {
+   "seed": 3,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261209-s3/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261209-s3/graft/checkpoint-500",
+   "checkpoint_sha256": "49b718136d9fa528b90358cf2c58f852da05dd428d5b99471700fe9f89e76e55",
+   "graft_checkpoint_sha256": "2fa1a471ea40e00623481ed3044b6a5401b9969c29f26082803d3fde7f5872e9",
+   "input_file": "prefsteer-inputs/s3-ordinary_rl.json",
+   "input_sha256": "507a2b95b65a609db0cc13351df37ea6f682bda65e5c9d7cd75a091572fbfeaf",
+   "manual_file": "prefsteer-inputs/s3-ordinary_rl-manual.npz",
+   "manual_sha256": "df4342fba04b1698f11a6914297330e564feb2a7225388d8696931854bd98b1e",
+   "manual_source": "braid-graft/records/curve2-20261209/s3-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s2-ordinary_rl": {
+   "seed": 2,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261128-s2/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261128-s2/graft/checkpoint-500",
+   "checkpoint_sha256": "1fc3d83503dc3a840203a12d142b5965088c789f33851e6dd6c78059bf9d66a1",
+   "graft_checkpoint_sha256": "8c1a535f2faa787d9ae6fd522eb21f05f63e1adcc9c116a4538756589dc06586",
+   "input_file": "prefsteer-inputs/s2-ordinary_rl.json",
+   "input_sha256": "915001816af7f989df9766ed220ae945889b3232d3d36afc4961f11519e073db",
+   "manual_file": "prefsteer-inputs/s2-ordinary_rl-manual.npz",
+   "manual_sha256": "68e947d26be37144bf67b976cba56ea1cd50dfdef53ef1e04875dc6c5aa60182",
+   "manual_source": "braid-graft/records/curve-20261128/s2-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s2-graft_noroute": {
+   "seed": 2,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261128-s2/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261128-s2/graft/checkpoint-500",
+   "checkpoint_sha256": "c082a7d3b0fc32664551478c3daf821ea0ab79388a142579973e000077fea7d3",
+   "graft_checkpoint_sha256": "8c1a535f2faa787d9ae6fd522eb21f05f63e1adcc9c116a4538756589dc06586",
+   "input_file": "prefsteer-inputs/s2-graft_noroute.json",
+   "input_sha256": "7dd347dbf50cfd7bfde5e0cb6849a516561eb3a54e28cd12063fa40a37edf916",
+   "manual_file": "prefsteer-inputs/s2-graft_noroute-manual.npz",
+   "manual_sha256": "b19038a0bb77f5c089e79d1da9c5f1555a4d1ea134c1d10fa53d932c5cc44b75",
+   "manual_source": "braid-graft/records/curve-20261128/s2-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s3-graft_noroute": {
+   "seed": 3,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261209-s3/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261209-s3/graft/checkpoint-500",
+   "checkpoint_sha256": "cbeaa0d3515be5fe152e198f9848feda3e271143c14dc26795d13ace9774259c",
+   "graft_checkpoint_sha256": "2fa1a471ea40e00623481ed3044b6a5401b9969c29f26082803d3fde7f5872e9",
+   "input_file": "prefsteer-inputs/s3-graft_noroute.json",
+   "input_sha256": "94a132f8313e326b64c44ef10d2e680215caef116d9d9dec58c5260491cdb961",
+   "manual_file": "prefsteer-inputs/s3-graft_noroute-manual.npz",
+   "manual_sha256": "e69145b71930772e00909252a30059aef5026b4eaf6581201922b08600ec84af",
+   "manual_source": "braid-graft/records/curve2-20261209/s3-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s4-ordinary_rl": {
+   "seed": 4,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261209-s4/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261209-s4/graft/checkpoint-500",
+   "checkpoint_sha256": "1a22647829dc9df32586fa501ebfdacc4954e60e307a35a46b3bde1c9d2cc189",
+   "graft_checkpoint_sha256": "047e850cb8e894b2562b20125929e51394ae9a7e957dcd39be639f9f7daaf2fa",
+   "input_file": "prefsteer-inputs/s4-ordinary_rl.json",
+   "input_sha256": "e47ac5a74f9a274bc07933e03a64c627736571c11a966250c89ac7c14f3fe498",
+   "manual_file": "prefsteer-inputs/s4-ordinary_rl-manual.npz",
+   "manual_sha256": "f2eba32e5fad633053e615ec85165d29ea92342550c1ff88f13d1d97f8d44e47",
+   "manual_source": "braid-graft/records/curve2-20261209/s4-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s4-graft_noroute": {
+   "seed": 4,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261209-s4/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261209-s4/graft/checkpoint-500",
+   "checkpoint_sha256": "d9359ef7cf2259352a061b11304c5e80b738d9816845976decedeb3e182f4f39",
+   "graft_checkpoint_sha256": "047e850cb8e894b2562b20125929e51394ae9a7e957dcd39be639f9f7daaf2fa",
+   "input_file": "prefsteer-inputs/s4-graft_noroute.json",
+   "input_sha256": "62a8cf5d2c86c23819eaf6bc4846089fd1712d6551931d10b6e5f39c0c52e632",
+   "manual_file": "prefsteer-inputs/s4-graft_noroute-manual.npz",
+   "manual_sha256": "0e1e4ede38a630eb36ea134f473c8f07a336ca96f7dbbaae4b88baf8d4acb156",
+   "manual_source": "braid-graft/records/curve2-20261209/s4-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s5-ordinary_rl": {
+   "seed": 5,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261210-s5/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s5/graft/checkpoint-500",
+   "checkpoint_sha256": "fdf5e50f979d37a5d079f4d2fd22749e75909db353164c0074ede0023e13ee1e",
+   "graft_checkpoint_sha256": "28f36eb58d42b36bb93e4255bec305f65a8ba89663913f2142bd2b5f9d0417fe",
+   "input_file": "prefsteer-inputs/s5-ordinary_rl.json",
+   "input_sha256": "9a2ae10fb7b2659436e7faa224a9f1676bc97a2d287eb80df0f81da4ff71ece4",
+   "manual_file": "prefsteer-inputs/s5-ordinary_rl-manual.npz",
+   "manual_sha256": "bb3a7f9c491df6b032e25d4c0ed981adee6090da5d9efccec0e810a0c9a6e52a",
+   "manual_source": "braid-graft/records/curve4-20261210/s5-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s5-graft_noroute": {
+   "seed": 5,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261210-s5/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s5/graft/checkpoint-500",
+   "checkpoint_sha256": "23a28126bd49a9ac7f92215dc998e6c26d2bd364de5795ad12205f563c01824c",
+   "graft_checkpoint_sha256": "28f36eb58d42b36bb93e4255bec305f65a8ba89663913f2142bd2b5f9d0417fe",
+   "input_file": "prefsteer-inputs/s5-graft_noroute.json",
+   "input_sha256": "d6880dadaca769812baf2166f8cede74fe298d7a8a444db63aeb14ffc1dba332",
+   "manual_file": "prefsteer-inputs/s5-graft_noroute-manual.npz",
+   "manual_sha256": "b0d71b1276e4615b7775b1f7f01d2190f16beef14fafa3e9dc5c8355ea8114ff",
+   "manual_source": "braid-graft/records/curve4-20261210/s5-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s6-ordinary_rl": {
+   "seed": 6,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261210-s6/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s6/graft/checkpoint-500",
+   "checkpoint_sha256": "5111b62168a47c08c41900bb1b0508b489ec03e99758160617b62b506136e192",
+   "graft_checkpoint_sha256": "825cf4f1cbf650c874a49519333f8ae7d92e076f62592e47ba2e06e5bd55b188",
+   "input_file": "prefsteer-inputs/s6-ordinary_rl.json",
+   "input_sha256": "6c3da5c10eaa08903c749a8f37effc022c496a670cd091ad6fe117c65020132a",
+   "manual_file": "prefsteer-inputs/s6-ordinary_rl-manual.npz",
+   "manual_sha256": "1099da3cc8cf8902daa3e7b03ba9701e12141d8463f1476fce4e18cb889084ea",
+   "manual_source": "braid-graft/records/curve4-20261210/s6-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s6-graft_noroute": {
+   "seed": 6,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261210-s6/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s6/graft/checkpoint-500",
+   "checkpoint_sha256": "b9668a7232ae51390731dfca4f329758ab44f94230f861e10cf9d7f100d1efd0",
+   "graft_checkpoint_sha256": "825cf4f1cbf650c874a49519333f8ae7d92e076f62592e47ba2e06e5bd55b188",
+   "input_file": "prefsteer-inputs/s6-graft_noroute.json",
+   "input_sha256": "259f9de8399142773042722e0d3717230ecc6754e9e9218d31d5a7681705c503",
+   "manual_file": "prefsteer-inputs/s6-graft_noroute-manual.npz",
+   "manual_sha256": "64d524cba1b76f14da77afb149cd57001aa7ed06c91abd7badf1d2cbbb9dfd59",
+   "manual_source": "braid-graft/records/curve4-20261210/s6-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s7-ordinary_rl": {
+   "seed": 7,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261210-s7/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s7/graft/checkpoint-500",
+   "checkpoint_sha256": "6d6942963a26fe136800474b5f7a25fbe299b50388287305df2e171d41e8df43",
+   "graft_checkpoint_sha256": "9adc0926a86fd3b5094a2b04b7d624b03832e66b53edda433b8a527c9994b346",
+   "input_file": "prefsteer-inputs/s7-ordinary_rl.json",
+   "input_sha256": "fe121456d37983d6a0a136c107f8de77a6269662505bd000735244142b8f42e7",
+   "manual_file": "prefsteer-inputs/s7-ordinary_rl-manual.npz",
+   "manual_sha256": "bc8d18bc2b39ee6a3216fa3641a75a9dba468283404af0bd0dab05556ec3dcad",
+   "manual_source": "braid-graft/records/curve4-20261210/s7-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s7-graft_noroute": {
+   "seed": 7,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261210-s7/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s7/graft/checkpoint-500",
+   "checkpoint_sha256": "0f0fd151072e1b526059fe2953e37ee2b571e759b46114c1e49a89d487202911",
+   "graft_checkpoint_sha256": "9adc0926a86fd3b5094a2b04b7d624b03832e66b53edda433b8a527c9994b346",
+   "input_file": "prefsteer-inputs/s7-graft_noroute.json",
+   "input_sha256": "e3b87753755e1241fc86ca666ead2e6bf316e2848613e2a4f05e9e4ce4a4e123",
+   "manual_file": "prefsteer-inputs/s7-graft_noroute-manual.npz",
+   "manual_sha256": "563ba732bfd250a9904e50894c67f4634eb3236deb2fffa46ba55a1ae769526a",
+   "manual_source": "braid-graft/records/curve4-20261210/s7-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s8-ordinary_rl": {
+   "seed": 8,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261210-s8/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s8/graft/checkpoint-500",
+   "checkpoint_sha256": "6ff3b6796aa61125bf890d2ed9f0d693495c6d112cbe3636117138e7ee72736b",
+   "graft_checkpoint_sha256": "f393bbc2e0370b507494e6a88880ab4394c940a12c9c4b27210777a13814f95f",
+   "input_file": "prefsteer-inputs/s8-ordinary_rl.json",
+   "input_sha256": "cef933c296bfa02c3e69ad689d1e451f4e5d2039bff22c5a882556800109684b",
+   "manual_file": "prefsteer-inputs/s8-ordinary_rl-manual.npz",
+   "manual_sha256": "fd68f73b2a120ef592edbaf9e4bd1a3272966ee48f6cf8d541c3e9d0a31c5c16",
+   "manual_source": "braid-graft/records/curve4-20261210/s8-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s8-graft_noroute": {
+   "seed": 8,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261210-s8/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s8/graft/checkpoint-500",
+   "checkpoint_sha256": "cd0411022fc19a95803afa2f552cf17141499c9b90c6c546e3473edae80753c0",
+   "graft_checkpoint_sha256": "f393bbc2e0370b507494e6a88880ab4394c940a12c9c4b27210777a13814f95f",
+   "input_file": "prefsteer-inputs/s8-graft_noroute.json",
+   "input_sha256": "81af94bcdfa34cfaa30172b0a020e734e2a9f035ed83ba99c600370c5bb32223",
+   "manual_file": "prefsteer-inputs/s8-graft_noroute-manual.npz",
+   "manual_sha256": "41fbd9be933e63b057c54a78c05f80ff8b9199619f5ccf0e3c1d4c83de299835",
+   "manual_source": "braid-graft/records/curve4-20261210/s8-graft_noroute/checkpoint-500/directions.npz"
+  },
+  "s9-ordinary_rl": {
+   "seed": 9,
+   "arm": "ordinary_rl",
+   "model_dir": "results/experiments/curve-repeat-20261210-s9/ordinary_rl/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s9/graft/checkpoint-500",
+   "checkpoint_sha256": "d4715335ae779e351fe03f8173e23f3f77ce70de848debc7b57b1819ab0b268d",
+   "graft_checkpoint_sha256": "886f70170f7c513fff3bb2e835e07e891c266a6ba65b2610cb18515cebec2d0a",
+   "input_file": "prefsteer-inputs/s9-ordinary_rl.json",
+   "input_sha256": "57c50e95a795d484a44ec05a61b666261c406d066576f096185c67d5b76104f9",
+   "manual_file": "prefsteer-inputs/s9-ordinary_rl-manual.npz",
+   "manual_sha256": "dabcb01f74d003da674410e9bdb0a5d2e9dd3a4de75941bc862d3f32a168d188",
+   "manual_source": "braid-graft/records/curve4-20261210/s9-ordinary_rl/checkpoint-500/directions.npz"
+  },
+  "s9-graft_noroute": {
+   "seed": 9,
+   "arm": "graft_noroute",
+   "model_dir": "results/experiments/curve-repeat-20261210-s9/graft_noroute/checkpoint-500",
+   "graft_model_dir": "results/experiments/curve-repeat-20261210-s9/graft/checkpoint-500",
+   "checkpoint_sha256": "e1fc857f6b4cca9030213124f350d90938c4578523b69c822ec7c0b5427144bb",
+   "graft_checkpoint_sha256": "886f70170f7c513fff3bb2e835e07e891c266a6ba65b2610cb18515cebec2d0a",
+   "input_file": "prefsteer-inputs/s9-graft_noroute.json",
+   "input_sha256": "7d5f1f657dcf225f76d0dab9c068121cdcd48d2f7b93993e21d8588640ed5f2b",
+   "manual_file": "prefsteer-inputs/s9-graft_noroute-manual.npz",
+   "manual_sha256": "c745236d260e487ba7cd8f1c456d1f6869edf528c0ea14dafe27bb2a4d91aecb",
+   "manual_source": "braid-graft/records/curve4-20261210/s9-graft_noroute/checkpoint-500/directions.npz"
+  }
+ },
+ "order": [
+  "s3-ordinary_rl",
+  "s2-ordinary_rl",
+  "s2-graft_noroute",
+  "s3-graft_noroute",
+  "s4-ordinary_rl",
+  "s4-graft_noroute",
+  "s5-ordinary_rl",
+  "s5-graft_noroute",
+  "s6-ordinary_rl",
+  "s6-graft_noroute",
+  "s7-ordinary_rl",
+  "s7-graft_noroute",
+  "s8-ordinary_rl",
+  "s8-graft_noroute",
+  "s9-ordinary_rl",
+  "s9-graft_noroute"
+ ],
+ "counts": {
+  "s3-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s2-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s2-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s3-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s4-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s4-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s5-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s5-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s6-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s6-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s7-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s7-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s8-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s8-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s9-ordinary_rl": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  },
+  "s9-graft_noroute": {
+   "fit_prompts": 308,
+   "selection_prompts": 102,
+   "extra_selection_prompts": 102,
+   "evaluation_prompts": 500
+  }
+ },
+ "pinned_code_sha256": {
+  "decisionfree.py": "f5e3a402c92833bcde73f080a93b19e11c2a471730f1975e33b259f095c7f62d",
+  "experiment1.py": "1d22726990f05be2041dfd6cfdb4f8429a7e3bb48687bd4a65e829beccb8491c",
+  "experiment1.json": "e720c836d83e8001b0956bcfb5acf46aadfe702751c5059eba086791a343c854",
+  "experiment1_analysis.py": "022686eb064dcb20104e8422681a2691582cb99fee0e7a730b8bd505a4176d47",
+  "stopdir.py": "f0e50eddb90bb6025505fefc4ad714753bd06de52b8d3dca6549250174cf2843",
+  "stopclamp_common.py": "c00b88ccc5fee6942adba30d40927e50168309b87b0ca298d268824c3800e5de",
+  "followup_common.py": "521bd1cb51da4d832cabafd854f7785319f352206d7bf39cd4ee26b0a2548335"
+ },
+ "scheduler": {
+  "gres": "gpu:a40:1",
+  "time_limit_minutes": 26,
+  "jobs": 16,
+  "max_gpu_hours": 6.94,
+  "requeue": false,
+  "canary": "s3-ordinary_rl"
+ }
+}

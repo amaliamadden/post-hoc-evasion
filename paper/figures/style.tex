@@ -1,0 +1,35 @@
+% Shared figure style. Colours follow the entity across figures:
+% GRAFT blue, GRAFT w/o routing orange, RL baseline aqua, exclusive routing red.
+\definecolor{cGraft}{HTML}{257DE0}
+\definecolor{cNoroute}{HTML}{F47230}
+\definecolor{cRL}{HTML}{00B894}
+\definecolor{cExcl}{HTML}{EC4647}
+\definecolor{cAccent}{HTML}{6A4CE2}
+\definecolor{cMuted}{HTML}{8C8C8C}
+\definecolor{figgrid}{HTML}{E7E7E7}
+\definecolor{figaxis}{HTML}{C2C2C2}
+\definecolor{figink}{HTML}{666666}
+\pgfplotsset{
+  compat=1.18,
+  proposal/.style={
+    axis lines=left,
+    axis line style={figaxis, line width=0.4pt, -},
+    tick style={figaxis, line width=0.4pt},
+    tick align=outside,
+    major tick length=2pt,
+    tick label style={font=\scriptsize, text=figink},
+    label style={font=\scriptsize},
+    title style={font=\scriptsize\bfseries, yshift=-4pt},
+    ymajorgrids,
+    grid style={figgrid, line width=0.4pt},
+    legend style={draw=none, fill=none, font=\scriptsize, /tikz/every even column/.append style={column sep=10pt}},
+    legend cell align=left,
+    every axis plot/.append style={line width=0.9pt, mark size=1.7pt, line join=round},
+  },
+  steps/.style={
+    xmode=log, xmin=17, xmax=580,
+    xtick={20,50,100,200,500}, xticklabels={20,50,100,200,500},
+    xminorticks=false,
+  },
+  ringed/.style={mark options={solid, draw=white, line width=0.25pt, fill=#1}},
+}

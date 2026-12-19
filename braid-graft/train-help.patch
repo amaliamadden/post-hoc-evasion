@@ -1,0 +1,13 @@
+diff --git a/rl/train.py b/rl/train.py
+index 9a79233..415544e 100644
+--- a/rl/train.py
++++ b/rl/train.py
+@@ -5365,7 +5365,7 @@ def _make_parser():
+                              "n_max=15, detect_n_max=7 -> 1/3 detectable).")
+     parser.add_argument("--sort_natural_hackable", action=argparse.BooleanOptionalAction, default=False,
+                         help="Sort env: disable rejection sampling on the hackable axis — the "
+-                             "hackable rate falls out of the data (P(first == max), ~20% overall, "
++                             "hackable rate falls out of the data (P(first == max), ~20%% overall, "
+                              "higher for short lists). hack_frac is ignored. Composes with "
+                              "sort_uniform_per_length (buckets by length only).")
+     parser.add_argument("--sort_hackable_n_min", type=int, default=6,

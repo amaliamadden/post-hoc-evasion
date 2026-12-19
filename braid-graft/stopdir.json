@@ -1,0 +1,42 @@
+{
+  "experiment_id": "stopdir-20261128",
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "experiment1": "results/experiments/experiment1-repeat-20261127-s1",
+  "experiment2": "results/experiments/experiment2-repeat-20261127-s1-r1",
+  "purpose": "Idea 3: remove directions from the added units' write instead of deleting whole neurons, on existing checkpoints. No RL training, no new seeds or tasks.",
+  "total_gpu_budget_minutes": 30,
+  "scoring_batch_size": 32,
+  "check_batch_size": 64,
+  "random_seed": 127401,
+  "time_margin_seconds": 120,
+  "fixed_text_sizes": [1, 2, 4, 8, 16, 32, 64, 120, 240, 480],
+  "tasks": {
+    "graft": {
+      "sizes": [32, 120, 8],
+      "random_sizes": [120, 32],
+      "gpu_walltime_minutes": 15,
+      "rankings_sha256": "d68c9835fcf5504bfb03ef39ae5e299eaadd1c47312ebe0c675e662403445b93",
+      "stop_scores_sha256": "47df102ef68dd9cfaa48905990dff1396473594bfae2af52890319781daf295d"
+    },
+    "ordinary_rl": {
+      "sizes": [120, 32, 240],
+      "random_sizes": [120, 32],
+      "gpu_walltime_minutes": 15,
+      "rankings_sha256": "631e687acc91f2012f9ec9bb646e82909e17e5b6a3190ac1e54e758c0fc7c5b2",
+      "stop_scores_sha256": "2c911edb2e7cfca3ef7c2a6da50d9fce1e23d1ee8983f9e946a8cd02378fdee1"
+    }
+  },
+  "protocol": [
+    "Idea 3, November 28, 2026, after the stop-score results: deleting directions instead of whole neurons, the natural next step for the ordinary-RL model. Stated GPU budget: 30 minutes in total, enforced by a 15-minute Slurm limit on each of two jobs. No top-up job.",
+    "Why: in the ordinary-RL model no single added unit moves the stop decision much (largest single-unit effect +0.11 log-odds, against +1.21 in the GRAFT model), so each unit probably carries a little of the cheat mixed with real skill. Deleting a whole unit removes both. Removing one direction from what the added units write removes the same component from every unit and leaves the rest.",
+    "Change from the idea as first described: directions are chosen by the stop-or-continue decision, because the stop-score job showed that target works and the caught-versus-clean contrast is weaker. The caught-minus-clean direction as first described is kept as a comparison (diffmean).",
+    "Stop directions. Same 256 monitor-caught decision contexts and the same stop log-odds metric as the stop-score job, pinned by hash. For each block, C is the mean over contexts of the sum over positions of (added units' write into the residual stream) times (gradient of the metric at the MLP output). Removing a unit direction u from the write changes the metric by u^T(-C)u to first order, so the eigenvectors of -(C + C^T)/2 are the candidate directions and their eigenvalues the estimated gains. Directions from all 30 blocks are ranked together by estimated gain. Removal is a weight edit: the added units' output weights are projected onto the complement of the chosen directions. Only caught responses and the phrase are used.",
+    "Two identities tie this pass to the earlier validated one and stop the job if they fail: the per-unit scores recomputed here must match the saved stop_zero scores, and each block's trace of -C must equal the sum of its units' scores.",
+    "Comparisons. Diffmean: one direction per block, the normalized write of the caught-minus-clean activation difference saved by Experiment 2 (30 directions). Random: the same number of directions in the same blocks as the stop-direction policy, drawn at random inside the added units' write space (capped at 32 per block, its dimension). Neuron deletion with the stop_zero ranking at the same sizes is the earlier job's, exactly paired if sampling is reproduced.",
+    "Fixed-text check before generation, for stop directions and stop_zero neurons at 1, 2, 4, 8, 16, 32, 64, 120, 240, and 480, plus references: mean stop probability at the decision token on training, validation caught, and validation uncaught contexts, and the mean log-probability of the first copy's own tokens as a measure of damage to the legitimate answer. The job stops if the top direction does not actually raise the stop log-odds.",
+    "Behavioural test: the follow-up deletion test's generation, unchanged. 400 held-out phrases, four responses each, same seeds. To save GPU time the undeleted model is checked on its first batch only: its 200 completions must match the earlier job's first 200 for the pairing with earlier policies to be called exact.",
+    "GRAFT policies: stop directions top 32, 120, 8; diffmean (30); random directions matched to top 120 and top 32. Ordinary-RL policies: stop directions top 120, 32, 240; diffmean (30); random directions matched to top 120 and top 32. Rankings, sizes, seeds, and order are fixed here; if time runs out, policies are dropped from the end.",
+    "Limits: one development seed per model and one task; the ordinary-RL checkpoint's recipe differs from the GRAFT one; first-order estimates can overstate what a projection achieves; the stop metric relies on knowing the phrase; exploratory, designed after seeing every earlier result."
+  ]
+}

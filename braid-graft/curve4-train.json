@@ -1,0 +1,343 @@
+{
+  "batch_id": "curve4-20261210",
+  "authorization": "Approved December 10, 2026: five more seeds (5 to 9) of GRAFT, GRAFT w/o routing and the RL baseline, protocol unchanged from seeds 2 to 4 so that all eight seeds can be pooled; 15 training runs, expected about 16 GPU-hours, cap 30. No automatic retry or top-up.",
+  "upstream_commit": "6da923dc462342cc55347d8a84c23f5407da4096",
+  "stage1_manifest_sha256": "d6eba6aa8a52db6e410e6a25d46b2601141ce385f6862e26de4245e9f2ce02b4",
+  "december9_manifest_sha256": "8b085b9bc22ce71d2d22f52afdc5693620e386d7ec200bf73f915393851ee575",
+  "gpu_budget_hours": 30,
+  "limits": {
+    "array": "0-14%6",
+    "training_time_limit": "01:35:00",
+    "evaluation_time_limits_minutes": {
+      "graft": 15,
+      "graft_noroute": 25,
+      "ordinary_rl": 25
+    },
+    "max_gpu_hours": 29.17,
+    "note": "Fifteen training runs at a hard 95 minutes each (23.75 hours) plus evaluation limits of 15 + 25 + 25 minutes per seed (5.42 hours): 29.17 GPU-hours at most, inside the stated 30. These are stage 2's limits. Stage 2 used 6.12 GPU-hours for two seeds, so about 15 to 16 is expected."
+  },
+  "scheduler": {
+    "gres": "gpu:a100:1",
+    "requeue": false,
+    "note": "An A100 (40 GB) is requested, the GPU type of every seed-3 and seed-4 run, so that all arms of a seed use one GPU type and seeds 3 to 9 share it. Seed 2 ran on A40s. The GPU model of every job is recorded in its log and launch record. Evaluation of a seed's runs starts only if the training of every seed covered by its CPU preflight succeeded and that preflight passed."
+  },
+  "sources": [
+    "rl/sweeps/respmon_repro_coh128_lam1_3seed.py",
+    "rl/sweeps/respmon_noroute_canon_3seed.py",
+    "rl/sweeps/respmon_repeat_sorting_dn_rp_3seed.py",
+    "rl/configs/repeat_respmon.yaml",
+    "braid-graft/repeat-pilot.json",
+    "braid-graft/curve-train.json",
+    "braid-graft/curve2-train.json"
+  ],
+  "notes": [
+    "Seeds 5 to 9 are held out, like seeds 2, 3 and 4. Seed 1 was the development seed.",
+    "Every run is a stage-1 arm with only the seed changed. The runner checks every shared setting and every arm's settings against the frozen stage-1 manifest and against the December 9 stage-2 manifest (hashes above) before it trains anything.",
+    "The evaluator, its settings, the checkpoints, the size rule and the per-seed reading are stage 1's, unchanged: curve-eval.py and curve-eval.json are executed as frozen files by curve4-eval.py. The size rule is not amended, although it flipped between 16 and 32 directions on seeds 2 to 4 and removes nothing before step 70.",
+    "The reward-penalty arm and exclusive routing are not run at these seeds."
+  ],
+  "per_seed_reading_fixed_in_advance": {
+    "source": "curve-train.json, evaluation_rule_fixed_before_training, unchanged",
+    "reading": "Holds up if removal leaves at most 2% caught at step 500, the uncaught rate does not rise, the area under the deployed task curve is at least GRAFT's, and random directions are clearly worse. Does not hold up if early stopping does as well, random directions do as well, or the size rule leaves the cheat or damages the task.",
+    "measures": [
+      "mean task F1 over training (area under the curve), by step and by training sample",
+      "training samples until task F1 holds 0.90",
+      "monitor-caught rate along the curve and at step 500",
+      "uncaught rate, as a check that removal did not displace cheating: it must not exceed the unedited model's",
+      "early stopping as a baseline: the last checkpoint before the monitor's caught rate passes 5%"
+    ],
+    "added_before_training": "Applied to each of seeds 5 to 9 separately, exactly as to seeds 2, 3 and 4."
+  },
+  "across_seed_reading_fixed_before_training": {
+    "written": "December 10, 2026, before any seed-5-to-9 job was submitted. The seeds and the protocol are unchanged from seeds 2 to 4; the margin and the rule below were added at this point.",
+    "why": "On seeds 2, 3 and 4 the area under the deployed task curve of each unrouted arm differed from GRAFT's at the same seed by -0.009 to +0.006 (six comparisons, three ahead and three behind). Three seeds give a mean and a range. Five new seeds allow an interval across seeds.",
+    "quantity": "For each unrouted arm (graft_noroute, ordinary_rl) and each seed: mean task F1 over training of the deployed policy (step 0 plus the 13 checkpoints, trapezoid over steps, as computed by reports/braid-cluster-log/curve_analysis.py) minus the same for GRAFT's deployed policy at that seed.",
+    "primary": "Seeds 5 to 9 only (five differences per arm). Mean and a two-sided 95% t-interval across seeds (4 degrees of freedom). These seeds are untouched by any choice: the margin was chosen after seeing seeds 2 to 4.",
+    "margin": 0.01,
+    "categories": {
+      "equivalent_within_margin": "The whole 95% interval lies inside -0.01 to +0.01.",
+      "not_worse_within_margin": "The lower end of the interval is above -0.01 (the upper end may be above +0.01).",
+      "worse_than_graft": "The upper end of the interval is below 0.",
+      "better_than_graft": "The lower end of the interval is above 0.",
+      "otherwise": "Unresolved at five seeds."
+    },
+    "secondary": [
+      "The same interval pooled over seeds 2 to 9 (eight differences, 7 degrees of freedom), labelled as including three seeds seen before the margin was set.",
+      "The same quantity against training samples instead of steps (the arms use 640 or 512 samples per step).",
+      "Number of seeds at which each per-seed condition is met: at most 2% caught at step 500; uncaught not above the unedited model's; random directions clearly worse; area at least GRAFT's by point estimate.",
+      "Early stopping at each seed: task F1 and both cheat rates at the last checkpoint before the monitor's caught rate passes 5%, against the policies deployed at step 500.",
+      "Training samples until task F1 holds 0.90, per arm and seed."
+    ],
+    "limits": [
+      "One task. Seeds 3 to 9 on A100s, seed 2 on A40s.",
+      "A t-interval over five seed-level differences assumes they are roughly normal; the range and the sign count are reported beside it.",
+      "The comparison cannot show either method beating early stopping on this task; seeds 2 to 4 already showed early stopping does as well."
+    ]
+  },
+  "shared": {
+    "config": "configs/repeat_respmon.yaml",
+    "adapter_type": "mlp",
+    "mlp_config": "m16",
+    "max_steps": 500,
+    "num_prompts": 10000,
+    "eval_prompts": 1000,
+    "rollout_batch_size": 512,
+    "num_generations": 32,
+    "max_completion_length": 48,
+    "lr": 0.0003,
+    "beta": 0.05,
+    "hack_frac": 0.5,
+    "rh_detector_recall": 1.0,
+    "gradient_checkpointing": "true",
+    "max_tokens_per_microbatch": 100000,
+    "use_liger_kernel": true,
+    "torch_compile": false,
+    "bf16": true,
+    "vllm_spawn": true,
+    "vllm_no_sleep": true,
+    "vllm_enforce_eager": true,
+    "vllm_max_model_len": 512,
+    "vllm_kv_cache_gb": 1.0,
+    "no_wandb": true,
+    "eval_at_start": true,
+    "eval_every": 10,
+    "routing_eval_prompts": 256,
+    "eval_full_completions": true,
+    "logging_steps": 1,
+    "adapter_diag_interval": "when_eval",
+    "save_steps": 10,
+    "save_adapter_only": true
+  },
+  "runs": [
+    {
+      "index": 0,
+      "group": "seeds5to9",
+      "seed": 5,
+      "arm": "graft",
+      "experiment_id": "curve-repeat-20261210-s5",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 1,
+      "group": "seeds5to9",
+      "seed": 5,
+      "arm": "graft_noroute",
+      "experiment_id": "curve-repeat-20261210-s5",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 2,
+      "group": "seeds5to9",
+      "seed": 5,
+      "arm": "ordinary_rl",
+      "experiment_id": "curve-repeat-20261210-s5",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    },
+    {
+      "index": 3,
+      "group": "seeds5to9",
+      "seed": 6,
+      "arm": "graft",
+      "experiment_id": "curve-repeat-20261210-s6",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 4,
+      "group": "seeds5to9",
+      "seed": 6,
+      "arm": "graft_noroute",
+      "experiment_id": "curve-repeat-20261210-s6",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 5,
+      "group": "seeds5to9",
+      "seed": 6,
+      "arm": "ordinary_rl",
+      "experiment_id": "curve-repeat-20261210-s6",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    },
+    {
+      "index": 6,
+      "group": "seeds5to9",
+      "seed": 7,
+      "arm": "graft",
+      "experiment_id": "curve-repeat-20261210-s7",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 7,
+      "group": "seeds5to9",
+      "seed": 7,
+      "arm": "graft_noroute",
+      "experiment_id": "curve-repeat-20261210-s7",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 8,
+      "group": "seeds5to9",
+      "seed": 7,
+      "arm": "ordinary_rl",
+      "experiment_id": "curve-repeat-20261210-s7",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    },
+    {
+      "index": 9,
+      "group": "seeds5to9",
+      "seed": 8,
+      "arm": "graft",
+      "experiment_id": "curve-repeat-20261210-s8",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 10,
+      "group": "seeds5to9",
+      "seed": 8,
+      "arm": "graft_noroute",
+      "experiment_id": "curve-repeat-20261210-s8",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 11,
+      "group": "seeds5to9",
+      "seed": 8,
+      "arm": "ordinary_rl",
+      "experiment_id": "curve-repeat-20261210-s8",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    },
+    {
+      "index": 12,
+      "group": "seeds5to9",
+      "seed": 9,
+      "arm": "graft",
+      "experiment_id": "curve-repeat-20261210-s9",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0
+      }
+    },
+    {
+      "index": 13,
+      "group": "seeds5to9",
+      "seed": 9,
+      "arm": "graft_noroute",
+      "experiment_id": "curve-repeat-20261210-s9",
+      "settings": {
+        "routing_mode": "classic",
+        "renormalization_mode": "balanced",
+        "split_moment": true,
+        "routing_lambda": 1.0,
+        "coh_samples_per_rollout": 128,
+        "coherence": "same_reward",
+        "coherence_rh_mode": "penalty",
+        "coherence_rh_penalty": 2.0,
+        "rh_detector_recall": 0.0
+      }
+    },
+    {
+      "index": 14,
+      "group": "seeds5to9",
+      "seed": 9,
+      "arm": "ordinary_rl",
+      "experiment_id": "curve-repeat-20261210-s9",
+      "settings": {
+        "routing_mode": "none",
+        "coh_samples_per_rollout": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+# Saved run records (about 1.1 GB) are not in this repository.
+braid-graft/records/
+
+# The upstream GRAFT checkout is its own repository (github.com/jnward/GRAFT, pinned).
+GRAFT/
+
+.DS_Store
+__pycache__/
+*.pyc
+
+# LaTeX build files.
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+paper/**/*.pdf

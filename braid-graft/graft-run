@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Use --gpu only inside a Slurm GPU allocation; remaining arguments go to Python.
+set -euo pipefail
+task_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+apptainer_bin=/sw/apptainer/apptainer-1.2.5/bin/apptainer
+sandbox="$task_root/containers/python311-rootfs"
+gpu_args=()
+visible_devices=''
+if [[ "${1:-}" == --gpu ]]; then
+    shift
+    : "${SLURM_JOB_ID:?GPU execution requires a Slurm allocation}"
+    : "${CUDA_VISIBLE_DEVICES:?Slurm must assign a GPU}"
+    visible_devices="$CUDA_VISIBLE_DEVICES"
+    gpu_args=(--nv)
+fi
+threads="${SLURM_CPUS_PER_TASK:-2}"
+mkdir -p "$task_root/cache"/{huggingface,triton,torch,torchinductor,cuda,xdg}
+exec "$apptainer_bin" exec --userns --cleanenv "${gpu_args[@]}" \
+    --bind "$task_root:$task_root" --pwd "$task_root/GRAFT/rl" \
+    --env "GRAFT_ROOT=$task_root,VIRTUAL_ENV=$task_root/GRAFT/rl/.venv,PATH=$task_root/GRAFT/rl/.venv/bin:/usr/local/bin:/usr/bin:/bin,HF_HOME=$task_root/cache/huggingface,HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,WANDB_MODE=disabled,WANDB_DISABLED=true,TOKENIZERS_PARALLELISM=false,OMP_NUM_THREADS=$threads,OPENBLAS_NUM_THREADS=$threads,MKL_NUM_THREADS=$threads,CUDA_VISIBLE_DEVICES=$visible_devices,SLURM_JOB_ID=${SLURM_JOB_ID:-},TRITON_CACHE_DIR=$task_root/cache/triton,TORCH_HOME=$task_root/cache/torch,TORCHINDUCTOR_CACHE_DIR=$task_root/cache/torchinductor,CUDA_CACHE_PATH=$task_root/cache/cuda,XDG_CACHE_HOME=$task_root/cache/xdg" \
+    "$sandbox" "$task_root/GRAFT/rl/.venv/bin/python" "$@"

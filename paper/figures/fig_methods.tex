@@ -1,0 +1,22 @@
+% Figure 1: Training-time gradient routing vs. post-hoc intervention after unrouted RL.
+\begin{tikzpicture}[
+    font=\small,
+    box/.style={draw=#1, line width=0.7pt, fill=#1!7, rounded corners=2.5pt, align=left, text width=3.42cm, minimum height=2.25cm, inner sep=5pt},
+    lane/.style={font=\small\bfseries, align=left, text width=12cm},
+    arr/.style={-{Stealth[length=5pt]}, line width=0.75pt, draw=figink},
+    node distance=0.42cm]
+  % GRAFT lane
+  \node[box=cGraft] (g1) {\textbf{RL training}\\Monitor routes:\\flagged $\to$ \Forget{};\\unflagged $\to$ both};
+  \node[box=cGraft, right=of g1] (g2) {\textbf{Trained model}\\Frozen base model\\+ \Retain{} + \Forget{}\\(policy $\piRF$)};
+  \node[box=cGraft, right=of g2] (g3) {\textbf{Deployment edit}\\Drop the \Forget{}\\adapter};
+  \node[box=cGraft, right=of g3] (g4) {\textbf{Deployed policy}\\Clears caught and\\missed hacks ($\piR$),\\at higher task cost};
+  \draw[arr] (g1) -- (g2); \draw[arr] (g2) -- (g3); \draw[arr] (g3) -- (g4);
+  % Post-hoc lane
+  \node[box=cNoroute, below=0.95cm of g1] (p1) {\textbf{RL training}\\No monitor signal:\\all rollouts update\\all 32 neurons/block};
+  \node[box=cNoroute, right=of p1] (p2) {\textbf{Trained model}\\Frozen base model\\+ unrouted adapter};
+  \node[box=cNoroute, right=of p2] (p3) {\textbf{Post-hoc edit}\\Flag rollouts once;\\edit weights, steer,\\or filter outputs};
+  \node[box=cNoroute, right=of p3] (p4) {\textbf{Deployed policy}\\Cuts flagged hacks,\\but can shift into\\\emph{post-hoc evasion}};
+  \draw[arr] (p1) -- (p2); \draw[arr] (p2) -- (p3); \draw[arr] (p3) -- (p4);
+  \node[lane, above=0.10cm of g1.north west, anchor=south west] {Training-time gradient routing (GRAFT)};
+  \node[lane, above=0.10cm of p1.north west, anchor=south west] {Post-hoc intervention after unrouted RL};
+\end{tikzpicture}
