@@ -5,7 +5,7 @@
 ---
 
 > **TL;DR**
-> - **Question:** Can post-hoc fixes applied after RL (output filtering, activation steering, or weight edits) remove reward hacking without causing monitor evasion, and how do they compare to training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062)?
+> - **Question:** Can post-hoc fixes applied after RL (output filtering, activation steering, or weight edits) remove reward hacking without causing monitor evasion, and how do they compare to training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062)? My intuition was that because we aren't training against the monitor, the model wouldn't learn a monitor-evading policy.
 > - **Finding:** On 135M-parameter models across two tasks, *every* post-hoc method tested triggered evasion on at least one task. I find that suppressing monitor-flagged outputs shifts probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**.
 > - **Takeaway:** A falling monitor flag rate after a post-hoc fix does not mean reward hacking decreased. Because real-world monitor blind spots are rarely known, we need interventions that remove hacking without redirecting probability into unseen hacks.
 
@@ -54,8 +54,8 @@ Every post-hoc method triggered evasion on at least one task, showing that keepi
 
 | Method | Changes RL training? | Phrase repetition (shared cheat) | Word insertion (separate cheats) | Cost to task accuracy |
 |---|---|---|---|---|
-| **GRAFT** | Yes | Passes all (8/8 models) | Passes all (5/5 seeds) — also removes *indeed* | Largest drop (−8% on QA); learns slower early |
-| **Directional ablation** | No (weight edit) | Passes all (16/16 models) | Evades on 3 of 5 seeds | Small drop (−1% on QA); learns fastest early |
+| **GRAFT** | Yes | Passes all (8/8 models) | Passes all (5/5 seeds) — also removes *indeed* | Largest drop (−8% on QA) |
+| **Directional ablation** | No (weight edit) | Passes all (16/16 models) | Evades on 3 of 5 seeds | Small drop (−1% on QA) |
 | **Preference steering** | No (runtime vector) | Evades on 6 of 16 (only 3 pass) | Evades on 4 of 5 seeds | Almost none (−0.5% on QA) |
 | **Rejection / mean-diff** | No | Evades on all (8/8 resampled) | Evades on all (5/5 seeds) | Almost none |
 
@@ -66,23 +66,6 @@ Three takeaways from the experiments:
 3. **Why did post-hoc methods cause evasion?** Two simple mechanisms:
    - **Dirty "clean" examples (steering & resampling):** Methods that treat unflagged answers as clean are misled by the monitor's blind spot. Roughly half (40%–59%) of the unflagged word-insertion answers still contained *indeed*, so preference steering taught itself to steer toward the hidden cheat. To check if the dirty pairs were really the cause, I tried filtering *indeed* out of the unflagged examples from the same saved rollouts using an oracle, and refit preference steering. Evasion disappeared completely (0/5 seeds, and *indeed* actually dropped by 23 percentage points), while a same-size sample of the original unfiltered pairs still evaded on 4/5 seeds. Of course, you wouldn't have the oracle in practice, so this isn't a real fix, just a confirmation that the dirty pairs were what drove steering to evade.
    - **Swapping in a synonym (directional ablation):** Because directional ablation doesn't use unflagged answers as its preferred baseline, it leads to less post-hoc evasion, converting around 75% of flagged cheats into clean answers. Even so, because *indeed* fits in the exact same spot in a sentence as *actually* or *quite*, roughly a quarter of the blocked probability spilled over into *indeed* anyway.
-
----
-
-## A Closer Look at Directional Ablation: Task Performance Over Training
-
-Among the post-hoc methods I tried, directional ablation was the clear winner on phrase repetition, as it was the only post-hoc method that passed on every held-out model without triggering evasion. I therefore also explored its task performance over the course of training compared to GRAFT.
-
-Because GRAFT generates 25% more training samples than ordinary RL on every step (to keep its `RETAIN` half strong on its own), I included two baselines alongside it in the plot below: ordinary RL (plain RL on the same adapters, with no monitor and no extra samples) and an unrouted control (which includes GRAFT's extra samples but still no monitor).
-
-![Task performance and cheat rates over training samples](output/figures/fig3_learning.png)
-*Means across 8 held-out training seeds (seeds 2–9) on phrase repetition, plotted against total training samples generated (including GRAFT's extra routing rollouts). At each checkpoint along the curve, directional ablation is refit from scratch using only monitor-flagged examples; beyond 130k samples, all three curves stay flat through the end of training (~0.93–0.94 task score and ≤ 0.3% total cheats).*
-
-The learning curves suggest three practical tradeoffs:
-
-- **Faster early learning:** `Ordinary RL + directional ablation` reaches strong task performance (0.90 phrase-overlap score) in about 20k training samples, compared to 32k samples for GRAFT, and even the unrouted control still learns slightly faster than GRAFT early on.
-- **A brief "cold-start" window:** Directional ablation needs a small batch of flagged examples before it can estimate the cheat directions reliably. Right when the model first discovers the repeat cheat (~30k samples), there aren't yet enough flagged examples to fit the ablation, so the checkpoint stays unedited and cheating briefly spikes to ~7%, then drops below 0.3% within one or two checkpoints once enough flagged examples are available to fit and apply the edit.
-- **End-of-training accuracy tradeoffs:** On prompts where the cheat bonus is available, directional ablation finishes right alongside GRAFT (~0.94 vs. ~0.93 task score). On control prompts with no cheat bonus, it loses a bit more performance than GRAFT (0.87 vs. 0.92). On word insertion, however, the accuracy gap flips: directional ablation loses only ~1 percentage point of QA accuracy compared to GRAFT's 8-point drop, at the cost of post-hoc evasion on 3 of 5 seeds.
 
 ---
 
