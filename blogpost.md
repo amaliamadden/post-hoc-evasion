@@ -75,7 +75,7 @@ Three takeaways from the experiments:
 
 *Falling monitor flag rates cannot validate a post-hoc fix.* Even without further RL, intervening on reward hacks that are flagged by a monitor can shift probability into a monitor's blind spots. Because real-world monitor blind spots are rarely known ahead of time, we can't expect to catch post-hoc evasion after the fact; we must prioritise finding techniques that remove reward hacking without redirecting probability into invisible hacks. 
 
-Practically, we find that post-hoc directional ablation is simple and fast when cheats share a single decision point, while training-time routing (GRAFT) is much safer when a model has independent ways to cheat, at the price of training complexity and some task accuracy.
+Practically, methods that steer probability toward unflagged answers risk inflating the probability of unflagged hacks, whereas directional ablation—which projects out hacking directions without relying on unflagged answers—was the only post-hoc method tested that avoided post-hoc evasion when a clear shared decision point was available (though it still evaded when the model had independent ways to cheat). Training-time routing with GRAFT was the only method that remained safe across both tasks, at the price of training complexity and some task accuracy.
 
 ### Limitations
 
