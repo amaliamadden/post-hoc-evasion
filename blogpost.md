@@ -1,6 +1,7 @@
 # Post-Hoc Evasion: Can an Imperfect Monitor Remove Reward Hacking After Training?
 
 *By Amalia Madden — BlueDot Technical AI Safety Project Sprint (December 2026)*  
+*Full experimental protocols, hyperparameter grids, statistical tables, and mathematical details are in the [accompanying paper](output/pdf/paper.pdf) (in progress).*
 
 ---
 
