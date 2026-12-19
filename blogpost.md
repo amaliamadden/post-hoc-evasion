@@ -7,7 +7,7 @@
 > **TL;DR**
 > - **Question:** Can post-hoc fixes applied after RL (output filtering, activation steering, or weight edits) remove reward hacking without causing monitor evasion, and how do they compare to training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062)? My intuition was that because we aren't training against the monitor, the model wouldn't learn a monitor-evading policy.
 > - **Finding:** On 135M-parameter models across two tasks, *every* post-hoc method tested triggered evasion on at least one task. I find that suppressing monitor-flagged outputs shifts probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**.
-> - **Takeaway:** A falling monitor flag rate after a post-hoc fix does not mean reward hacking decreased. Because real-world monitor blind spots are rarely known, we need interventions that remove hacking without redirecting probability into unseen hacks.
+> - **Takeaway:** Crucially for AI safety, we should never assume that a falling monitor flag rate after a post-hoc intervention means reward hacking has actually decreased. Because monitor blind spots are rarely known in real settings, we can't expect to catch post-hoc evasion after the fact—we need techniques that remove reward hacking without redirecting probability into unseen hacks in the first place.
 
 ---
 
