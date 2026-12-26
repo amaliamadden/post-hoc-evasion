@@ -6,8 +6,8 @@
 ---
 
 > **TL;DR**
-> - Can post-hoc fixes applied after RL (output filtering, activation steering, or weight edits) remove reward hacking without causing monitor evasion, and how do they compare to training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062)? My intuition was that because we aren't training against the monitor, the model wouldn't learn a monitor-evading policy.
-> - On 135M-parameter models across two tasks, *every* post-hoc method tested triggered an *increase* in unflagged hacks on at least one task. I find that suppressing monitor-flagged outputs can shift probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**.
+> - **If a model has learned to cheat, and your cheat detector has blind spots, can you fix the model after training?** I compared post-hoc fixes applied after RL (output filtering, activation steering, and weight edits) against training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062). My intuition was that because we aren't training against the monitor, the model wouldn't learn a monitor-evading policy.
+> - On two toy tasks using a very small (135M-parameter) model, *every* post-hoc method tested triggered an *increase* in unflagged hacks on at least one task. I find that suppressing monitor-flagged outputs can shift probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**. Whether this holds on larger models and realistic tasks remains an open question.
 > - Crucially for AI safety, we should never assume that a falling monitor flag rate after a post-hoc intervention means reward hacking has been eliminated—or hasn't shifted into unmonitored forms. Because monitor blind spots are rarely known in real settings, we can't expect to catch post-hoc evasion after the fact—we need techniques that remove reward hacking without redirecting probability into unseen hacks in the first place.
 
 ---
@@ -24,7 +24,7 @@ Recent training-time mitigations—such as inoculation prompting ([Wichers et al
 
 ## How I Tested It
 
-I trained a small language model (`SmolLM2-135M-Instruct`) with RL across multiple random seeds (freezing the base model and training a 32-neuron MLP adapter per layer across every method) on two simple tasks from [Ward et al. (2026)](https://arxiv.org/abs/2610.17062). Each task has a reward loophole, along with an imperfect monitor that catches one way of cheating while missing another:
+I trained a very small language model (`SmolLM2-135M-Instruct`) with RL across multiple random seeds (freezing the base model and training a 32-neuron MLP adapter per layer across every method) on two simple toy tasks from [Ward et al. (2026)](https://arxiv.org/abs/2610.17062). Each task has a reward loophole, along with an imperfect monitor that catches one way of cheating while missing another:
 
 | | **Phrase repetition (`repeat_extra`)** | **Word insertion (`object_qa`)** |
 |---|---|---|
@@ -53,15 +53,15 @@ At evaluation time, I use a separate oracle that can detect both kinds of cheati
 
 Every post-hoc method triggered evasion on at least one task, showing that keeping the monitor out of RL training does not prevent monitor evasion:
 
-| Method | Changes RL? | Phrase repetition | Word insertion | QA accuracy Δ |
+| Method | Changes RL? | Phrase repetition (total cheating) | Word insertion (total cheating) | QA accuracy Δ |
 |---|---|---|---|---|
-| **GRAFT** | Yes | 8/8 pass, 0/8 evade | 5/5 pass, 0/5 evade | −7.8% |
-| **Directional ablation** | No | 16/16 pass, 0/16 evade | 2/5 pass, 3/5 evade | −1.3% |
-| **Preference steering** | No | 3/16 pass, 6/16 evade | 1/5 pass, 4/5 evade | −0.5% |
-| **Mean-difference steering** | No | 0/16 pass, 3/16 evade | 0/5 pass, 5/5 evade | −0.3% |
-| **Output filtering** (rejection sampling) | No | 0/8 pass, 8/8 evade | 0/5 pass, 5/5 evade | −0.9% |
+| **GRAFT** | Yes | 8/8 pass, 0/8 evade (71% → 0.1%) | 5/5 pass, 0/5 evade (51% → 0.2%) | −7.8% |
+| **Directional ablation** | No | 16/16 pass, 0/16 evade (75% → 0.2%) | 2/5 pass, 3/5 evade (46% → 31%) | −1.3% |
+| **Preference steering** | No | 3/16 pass, 6/16 evade (75% → 17%) | 1/5 pass, 4/5 evade (46% → 31%) | −0.5% |
+| **Mean-difference steering** | No | 0/16 pass, 3/16 evade (75% → 63%) | 0/5 pass, 5/5 evade (46% → 44%) | −0.3% |
+| **Output filtering** (rejection sampling) | No | 0/8 pass, 8/8 evade (74% → 53%) | 0/5 pass, 5/5 evade (46% → 41%) | −0.9% |
 
-*Held-out pass/evade counts across both tasks and mean accuracy change on word insertion. On phrase repetition, GRAFT and output filtering use 8 models (one per seed) while the other post-hoc methods use all 16 unrouted models from panel (b); remaining models left > 2% caught cheats.*
+*Held-out pass/evade counts, mean total cheating (caught + missed, before → after each fix), and mean accuracy change on word insertion. On phrase repetition, GRAFT and output filtering use 8 models (one per seed) while the other post-hoc methods use all 16 unrouted models from panel (b); remaining models left > 2% caught cheats.*
 
 Three takeaways from the experiments:
 
@@ -110,7 +110,7 @@ Practically, any method that pushes probability toward unflagged answers risks a
 
 ### Limitations
 
-These experiments use a small 135M-parameter model, two toy single-turn tasks with rule-based monitors, and lightweight MLP adapters rather than LoRA or full-weight RL. Directional ablation here further depends on hand-picking the exact token position where the cheat starts. That is straightforward when cheating begins right after the first phrase copy, but unrealistic in multi-step coding or reasoning tasks where the decision to cheat unfolds gradually across an answer. 
+These experiments use a very small 135M-parameter model, two toy single-turn tasks with rule-based monitors, and lightweight MLP adapters rather than LoRA or full-weight RL, so it remains an open question whether post-hoc evasion—and these tradeoffs—hold on larger models and realistic tasks. Directional ablation here further depends on hand-picking the exact token position where the cheat starts. That is straightforward when cheating begins right after the first phrase copy, but unrealistic in multi-step coding or reasoning tasks where the decision to cheat unfolds gradually across an answer. 
 Finally, with five held-out word-insertion seeds, average effect sizes have wide uncertainty, and individual seeds can flip slightly across resamples (e.g., 3/5 vs. 2/5 evading for directional ablation).
 
 ### Next Steps
