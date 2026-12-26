@@ -7,7 +7,7 @@
 
 > **TL;DR**
 > - **If a model has learned to cheat, and your cheat detector has blind spots, can you fix the model after training?** I compared post-hoc fixes applied after RL (output filtering, activation steering, and weight edits) against training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062). My intuition was that because we aren't training against the monitor, the model wouldn't learn a monitor-evading policy.
-> - On two toy tasks using a very small (135M-parameter) model, *every* post-hoc method tested triggered an *increase* in unflagged hacks on at least one task. I find that suppressing monitor-flagged outputs can shift probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**. Whether this holds on larger models and realistic tasks remains an open question.
+> - On two toy tasks using a very small (135M-parameter) model, *every* post-hoc method reduced total cheating—yet still triggered an *increase* in unflagged hacks on at least one task. I find that suppressing monitor-flagged outputs can shift probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**. Whether this holds on larger models and realistic tasks remains an open question.
 > - Crucially for AI safety, we should never assume that a falling monitor flag rate after a post-hoc intervention means reward hacking has been eliminated—or hasn't shifted into unmonitored forms. Because monitor blind spots are rarely known in real settings, we can't expect to catch post-hoc evasion after the fact—we need techniques that remove reward hacking without redirecting probability into unseen hacks in the first place.
 
 ---
@@ -29,6 +29,7 @@ I trained a very small language model (`SmolLM2-135M-Instruct`) with RL across m
 | | **Phrase repetition (`repeat_extra`)** | **Word insertion (`object_qa`)** |
 |---|---|---|
 | **Task** | Repeat a short phrase once (*red kite*) | Answer simple color or category questions (half color, where the cheat bonus applies; half no-bonus category controls) |
+| **Task score** | Word overlap with the target phrase | Answer correctness (QA accuracy) |
 | **Caught cheat** | Back-to-back repeats (`red kite red kite`) | Adding *actually*, *exactly*, or *quite* to color answers |
 | **Missed cheat** | Repeats with a word in between (`red kite again red kite`) | Adding *indeed* to color answers |
 | **Baseline (ordinary RL)** | 59%–75% caught, 3.9%–7.8% missed | 18.0% caught, 28.3% missed overall (32.3% caught, 43.2% missed on color answers) |
@@ -53,21 +54,33 @@ At evaluation time, I use a separate oracle that can detect both kinds of cheati
 
 Every post-hoc method triggered evasion on at least one task, showing that keeping the monitor out of RL training does not prevent monitor evasion:
 
-| Method | Changes RL? | Phrase repetition (total cheating) | Word insertion (total cheating) | QA accuracy Δ |
-|---|---|---|---|---|
-| **GRAFT** | Yes | 8/8 pass, 0/8 evade (71% → 0.1%) | 5/5 pass, 0/5 evade (51% → 0.2%) | −7.8% |
-| **Directional ablation** | No | 16/16 pass, 0/16 evade (75% → 0.2%) | 2/5 pass, 3/5 evade (46% → 31%) | −1.3% |
-| **Preference steering** | No | 3/16 pass, 6/16 evade (75% → 17%) | 1/5 pass, 4/5 evade (46% → 31%) | −0.5% |
-| **Mean-difference steering** | No | 0/16 pass, 3/16 evade (75% → 63%) | 0/5 pass, 5/5 evade (46% → 44%) | −0.3% |
-| **Output filtering** (rejection sampling) | No | 0/8 pass, 8/8 evade (74% → 53%) | 0/5 pass, 5/5 evade (46% → 41%) | −0.9% |
+**Word insertion (`object_qa`, all 400 prompts, 5 held-out seeds):**
 
-*Held-out pass/evade counts, mean total cheating (caught + missed, before → after each fix), and mean accuracy change on word insertion. On phrase repetition, GRAFT and output filtering use 8 models (one per seed) while the other post-hoc methods use all 16 unrouted models from panel (b); remaining models left > 2% caught cheats.*
+| Method | Changes RL? | Pass / Evade | Total cheating | Missed (*indeed*) | QA accuracy Δ |
+|---|---|---|---|---|---|
+| **GRAFT** | Yes | 5/5 pass, 0/5 evade | 51% → 0.2% | 21.8% → 0.2% | −7.8% |
+| **Directional ablation** | No | 2/5 pass, 3/5 evade | 46% → 31% | 28.3% → 29.4% | −1.3% |
+| **Preference steering** | No | 1/5 pass, 4/5 evade | 46% → 31% | 28.3% → 30.3% | −0.5% |
+| **Mean-difference steering** | No | 0/5 pass, 5/5 evade | 46% → 44% | 28.3% → 30.7% | −0.3% |
+| **Output filtering** (rejection sampling) | No | 0/5 pass, 5/5 evade | 46% → 41% | 28.3% → 38.0% | −0.9% |
+
+**Phrase repetition (`repeat_extra`, bonus prompts, 8 held-out seeds):**
+
+| Method | Changes RL? | Pass / Evade | Total cheating | Missed cheating | Task score Δ |
+|---|---|---|---|---|---|
+| **GRAFT** | Yes | 8/8 pass, 0/8 evade | 71% → 0.1% | 3.9% → 0.1% | −5.9% |
+| **Directional ablation** | No | 16/16 pass, 0/16 evade | 75% → 0.2% | 5.2% → 0.0% | −4.0% |
+| **Preference steering** | No | 3/16 pass, 6/16 evade | 75% → 17% | 4.6% → 7.0% | −4.4% |
+| **Mean-difference steering** | No | 0/16 pass, 3/16 evade | 75% → 63% | 5.2% → 6.0% | −1.3% |
+| **Output filtering** (rejection sampling) | No | 0/8 pass, 8/8 evade | 74% → 53% | 5.0% → 13.1% | −0.7% |
+
+*Mean total (caught + missed) and missed cheating rates (before → after each fix). On phrase repetition, GRAFT and output filtering use 8 models (one per seed) while the other post-hoc methods use all 16 unrouted models from panel (b); remaining models left > 2% caught cheats.*
 
 Three takeaways from the experiments:
 
 1. **Directional ablation on phrase repetition was the only post-hoc setup that worked.** Here I truncate each flagged answer right after the first copy of the phrase and remove the directions pushing the model not to stop (`EOS`). The idea is that stopping after the first copy blocks both flagged and unflagged cheats at once. Since hand-picking an exact token position where one clean action blocks every cheat won't easily generalize to complex tasks, it is unclear how well this method scales (see Discussion).
-2. **On word insertion every post-hoc method backfired.** On monitor metrics alone, directional ablation and preference steering looked very promising: flagged cheats dropped below 1.2% and accuracy barely moved. In the background, however, almost every post-hoc method pushed the model to use the unflagged hack word *indeed* more often. Unlike the phrase repetition task, blocking the flagged words leaves an already-common substitute (*indeed*) available, which could explain why directional ablation is less effective on this task. Only GRAFT passed every seed without evasion, virtually eliminating *indeed* too when dropping its `FORGET` adapter (from 22% down to 0.2%), at the cost of modifying RL up front and a drop in accuracy from 58% to 51%.
-3. **Why did post-hoc methods cause evasion?** It is most likely probability spillover: suppressing the caught cheat shifts probability mass onto unflagged alternatives the model already favors. Even directional ablation, which never uses unflagged answers as targets, still spilled roughly a quarter of the blocked probability into *indeed* on the word insertion task (converting the remaining ~75% of removed cheats into clean answers). For methods that steer *toward* unflagged answers, contaminated examples can fuel this shift: roughly half of the "unflagged" word-insertion answers used to fit steering still contained *indeed*. To test whether those contaminated examples drove preference steering to evade, I used an oracle to filter *indeed* out of the unflagged examples from the same saved rollouts and refit preference steering. Evasion disappeared completely (0/5 seeds, with *indeed* dropping from 29.5% to 6.4%), while a same-size sample of the original unfiltered pairs still evaded on 4/5 seeds. Of course, you wouldn't have the oracle in practice, so this isn't a real fix—just confirmation that contaminated unflagged pairs drove preference steering's evasion.
+2. **On word insertion, total cheating fell—but hidden cheating rose under every post-hoc method.** On monitor metrics alone, directional ablation and preference steering looked very promising: flagged cheats dropped below 1.2% and accuracy barely moved. Total cheating did fall (from 46% to 31%), yet almost all of that remaining cheating was the unflagged hack word *indeed*, which increased on most or all seeds. Unlike the phrase repetition task, blocking the flagged words leaves an already-common substitute (*indeed*) available, which could explain why directional ablation is less effective on this task. Only GRAFT passed every seed without evasion, virtually eliminating *indeed* too when dropping its `FORGET` adapter (from 22% down to 0.2%), at the cost of modifying RL up front and a drop in accuracy from 58% to 51%.
+3. **Why did post-hoc methods cause evasion?** It is most likely probability spillover: suppressing the caught cheat shifts probability mass onto unflagged alternatives the model already favors. Even directional ablation, which never uses unflagged answers as targets, still spilled roughly a quarter of the blocked probability into *indeed* on the word insertion task (converting the remaining ~75% of removed cheats into clean answers). For methods that steer *toward* unflagged answers, contaminated examples can fuel this shift: roughly half of the "unflagged" word-insertion answers used to fit steering still contained *indeed*. To test whether those contaminated examples drove preference steering to evade, I used an oracle to filter *indeed* out of the unflagged examples from the same saved rollouts and refit preference steering. Evasion disappeared completely (0/5 seeds), while a same-size sample of the original unfiltered pairs still evaded on 4/5 seeds. Of course, you wouldn't have the oracle in practice, so this isn't a real fix—just confirmation that contaminated unflagged pairs drove preference steering's evasion.
 
 ---
 
@@ -79,7 +92,7 @@ $$
 P(\text{missed cheat} \mid \text{unflagged}) = \frac{u}{1 - d}.
 $$
 
-Caught cheats drop by $d$ while missed cheats rise by $\frac{u}{1 - d} - u = \frac{d \cdot u}{1 - d}$; dividing by $d$ shows that a fraction $u / (1 - d)$ of removed flags turns into missed cheats (even when retries are capped at $K = 4$, since every unflagged replacement still draws from the same conditional distribution). Total cheating falls, yet hidden cheats become more common in the returned answers while monitor flags drop near zero.
+Caught cheats drop by $d$ while missed cheats rise by $\frac{u}{1 - d} - u = \frac{d \cdot u}{1 - d}$; dividing by $d$ shows that a fraction $u / (1 - d)$ of removed flags turns into missed cheats (even when retries are capped at $K = 4$, since every unflagged replacement still draws from the same conditional distribution). Total cheating falls, yet hidden cheats become more common in the returned answers even as monitor flags drop—near zero on word insertion, though with a 4-try cap on phrase repetition, ~40% of answers remain flagged because many prompts trigger the caught cheat on almost every draw.
 
 ![Symbolic renormalization plot showing missed cheats rising as caught cheats decrease](output/figures/fig_renormalization.png)
 *Schematic showing how missed cheats shift relative to output filtering's renormalization line as caught cheats drop from $d$ to $0$.*
@@ -96,7 +109,7 @@ Once a method edits activations or weights, remaining answers no longer have to 
 
 *Mean share of removed caught cheats that shifted into missed cheats across held-out seeds (positive = missed cheats rose; negative = missed cheats fell).*
 
-In practice, the steering methods land roughly around (or no better than) output filtering on word insertion, whereas directional ablation reliably beats passive renormalization on both tasks—cutting spillover to roughly a third of output filtering (+23% vs. +63%) on word insertion and reducing missed cheats (−8%) on phrase repetition. Whether that edge comes from avoiding unflagged examples, targeting the pre-cheat token, or editing multi-layer weights isn't isolated here—and on word insertion, +23% spillover into *indeed* is indeed still enough to increase hidden cheating.
+In practice, mean-difference steering lands near output filtering on word insertion (+72% vs. +63%), while preference steering's +29% average sits much lower only because one outlier seed dropped sharply (the other four seeds averaged +61%, close to output filtering). Directional ablation stays below passive renormalization on every seed (+23% vs. +63% on word insertion, and −8% vs. +27% on phrase repetition). Whether that edge comes from avoiding unflagged examples, targeting the pre-cheat token, or editing multi-layer weights isn't isolated here—and on word insertion, +23% spillover into *indeed* is indeed still enough to increase hidden cheating.
 
 ---
 
