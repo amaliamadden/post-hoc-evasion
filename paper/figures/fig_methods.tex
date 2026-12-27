@@ -9,7 +9,7 @@
   \node[box=cGraft] (g1) {\textbf{RL training}\\Monitor routes:\\flagged $\to$ \Forget{};\\unflagged $\to$ both};
   \node[box=cGraft, right=of g1] (g2) {\textbf{Trained model}\\Frozen base model\\+ \Retain{} + \Forget{}\\(policy $\piRF$)};
   \node[box=cGraft, right=of g2] (g3) {\textbf{Deployment edit}\\Drop the \Forget{}\\adapter};
-  \node[box=cGraft, right=of g3] (g4) {\textbf{Deployed policy}\\Clears caught and\\missed hacks ($\piR$),\\at higher task cost};
+  \node[box=cGraft, right=of g3] (g4) {\textbf{Deployed policy}\\Clears caught and\\missed hacks ($\piR$)};
   \draw[arr] (g1) -- (g2); \draw[arr] (g2) -- (g3); \draw[arr] (g3) -- (g4);
   % Post-hoc lane
   \node[box=cNoroute, below=0.95cm of g1] (p1) {\textbf{RL training}\\No monitor signal:\\all rollouts update\\all 32 neurons/block};
