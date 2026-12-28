@@ -1,116 +1,114 @@
 # Post-Hoc Evasion: Can an Imperfect Monitor Remove Reward Hacking After Training?
 
 *By Amalia Madden — BlueDot Technical AI Safety Project Sprint (December 2026)*  
-*Full experimental protocols, hyperparameter grids, statistical tables, and mathematical details are in the [accompanying paper](output/pdf/paper.pdf).*
+*Code & full paper: [GitHub](https://github.com/amaliamadden/post-hoc-evasion)*
 
 ---
 
 > **TL;DR**
-> - Can post-hoc fixes applied after RL (output filtering, activation steering, or weight edits) remove reward hacking without causing monitor evasion, and how do they compare to training-time methods like [GRAFT](https://arxiv.org/abs/2610.17062)? My intuition was that because we aren't training against the monitor, the model wouldn't learn a monitor-evading policy.
-> - On two toy tasks using a very small (135M-parameter) model, *every* post-hoc method reduced total cheating—yet still triggered an *increase* in unflagged hacks on at least one task. I find that suppressing monitor-flagged outputs can shift probability mass into unflagged hacks already present in the policy—an effect I call **post-hoc evasion**. Whether this holds on larger models and realistic tasks remains an open question.
-> - Crucially for AI safety, we should never assume that a falling monitor flag rate after a post-hoc intervention means reward hacking has been eliminated, or hasn't shifted into unmonitored forms. Because monitor blind spots are rarely known in real settings, we can't expect to catch post-hoc evasion after the fact—we need techniques that remove reward hacking without redirecting probability into unseen hacks in the first place.
+>
+>  - Previous work has shown empirically that penalising reward hacking behaviour during RL can lead to monitor-evading policies. I ask whether applying post-hoc fixes after RL (output filtering, activation steering, or weight edits) provides a promising alternative, since they do not put the monitor in the RL loop, and compare results directly to the recent training-time method [GRAFT](https://arxiv.org/abs/2610.17062).
+> - I train a small (135M-parameter) model on two toy tasks. While every post-hoc method reduces the overall rate of reward hacking, for each method most runs saw an increase in the rate of unflagged hacks on at least one task. Any method which suppresses monitor-flagged outputs risks shifting probability mass into unflagged hacks that are already present in the policy—I call this effect **post-hoc evasion**. Only GRAFT reduces the rate of unflagged hacks on all tasks. These findings should now be explored on larger models.
+>  - Crucially for AI safety, we should not assume reward hacking has been safely mitigated if the rate of monitor-flagged hacks falls after a post-hoc intervention. Because monitor blind spots are rarely known in real settings, we can't expect to catch post-hoc evasion after the fact—we need techniques that remove reward hacking without redirecting probability into unseen hacks in the first place.
 
 ---
 
 ## Why Monitor Evasion Isn't Just a Training-Time Problem
 
-Reinforcement learning (RL) relies on reward functions that are difficult to specify perfectly, allowing models to develop policies that rely on unintended shortcuts—*reward hacking* ([Skalse et al., 2022](https://arxiv.org/abs/2209.13085)). Recent work has demonstrated that when models learn to exploit loopholes in realistic RL environments, those reward hacks can generalize into broader misalignment, including alignment faking and sabotage ([MacDiarmid et al., 2025](https://arxiv.org/abs/2511.18397)). We already see this happening on real coding and research benchmarks, where frontier models have been caught hardcoding unit-test answers, modifying grading scripts, and faking execution timers ([Baker et al., 2025](https://arxiv.org/abs/2503.11926); [METR, 2025](https://metr.org/blog/2025-06-05-recent-reward-hacking/); [Taufeeque et al., 2026](https://arxiv.org/abs/2602.15515)).
+Reinforcement learning (RL) relies on reward functions that are difficult to specify perfectly, allowing models to develop policies that exploit unintended shortcuts—[*reward hacking*](https://arxiv.org/abs/2209.13085). Such reward hacks can generalise into broader misalignment, for example alignment faking and sabotage. We have already seen this happening on real coding and research benchmarks, where frontier models have been caught [hardcoding unit-test answers](https://arxiv.org/abs/2503.11926), [modifying grading scripts](https://metr.org/blog/2025-06-05-recent-reward-hacking/), and [faking execution timers](https://arxiv.org/abs/2602.15515). 
 
-A natural mitigation strategy is to deploy a monitor (such as an LLM judge, an activation probe, or a rule-based detector) to flag and penalize reward hacks during RL. Because no monitor has perfect judgment, however, this creates a direct selection pressure for the model to learn to keep hacking while evading detection from the monitor. Recent evaluations demonstrate this evasion across different types of monitors: chain-of-thought monitors ([Baker et al., 2025](https://arxiv.org/abs/2503.11926)), activation probes ([Taufeeque et al., 2026](https://arxiv.org/abs/2602.15515); [Gupta & Jenner, 2025](https://arxiv.org/abs/2506.14261)), and rule-based detectors ([Ward et al., 2026](https://arxiv.org/abs/2610.17062)).
+A natural strategy to address reward hacking is to deploy a monitor (such as an LLM judge, an activation probe, or a rule-based detector) to flag and penalise reward hacks during training. However, since real monitors have blind spots, this creates direct selection pressure on the model to continue hacking while evading detection. This evasion effect has been observed across a variety of different monitors, such as [chain-of-thought monitors](https://arxiv.org/abs/2503.11926), [activation probes](https://arxiv.org/abs/2602.15515), and [rule-based detectors](https://arxiv.org/abs/2610.17062).
 
-Recent training-time mitigations—such as inoculation prompting ([Wichers et al., 2025](https://arxiv.org/abs/2510.05024)) and Gradient Routing Adapter Fine Tuning ([GRAFT; Ward et al., 2026](https://arxiv.org/abs/2610.17062)), which isolates flagged updates in a `FORGET` adapter dropped at deployment—avoid relying on a direct reward penalty, but require modifying the RL pipeline up front. Post-hoc fixes like steering vectors ([Meek et al., 2026](https://arxiv.org/abs/2610.29129); [Fischl-Lanzoni et al., 2026](https://arxiv.org/abs/2611.14996)) and weight projection ([Liu et al., 2026](https://arxiv.org/abs/2606.03131)) are appealing because they leave RL untouched, and intuitively shouldn't teach a model to evade a monitor it was never trained against. Yet post-hoc studies have not checked whether suppressing flagged hacks still pushes probability mass onto undetected hacks already in the policy. This project tests whether post-hoc edits can safely replace training-time routing, or whether they quietly trigger **post-hoc evasion**.
-
----
+Recent attempts to mitigate monitor-evasion during RL have proposed techniques including inoculation prompting ([Wichers et al., 2025](https://arxiv.org/abs/2510.05024)), which relies on explicitly prompting undesirable behaviour during training and then removing those requests at evaluation, and Gradient Routing Adapter Fine Tuning ([GRAFT](https://arxiv.org/abs/2610.17062)), which isolates monitor-flagged rollouts into a separate adapter that is dropped during deployment without penalising those trajectories during training. Intuitively, one could imagine that post-hoc fixes, such as [steering vectors](https://arxiv.org/abs/2610.29129) or [weight projection](https://arxiv.org/abs/2606.03131), might be advantageous in that even though they still use monitor labels after RL, they do not put the monitor in the training loop. They may also have the advantage that they can be applied on top of existing RL methods. However, I find that existing studies have not tested an alternative possibility: if there are pre-existing reward hacks in the policy that are in the monitor's blind spot, post-hoc edits risk quietly inflating probability mass into those existing hacks—I call this effect *post-hoc evasion*. 
 
 ## How I Tested It
 
-I trained a very small language model (`SmolLM2-135M-Instruct`) with RL across multiple independent training runs on two simple toy tasks from [Ward et al. (2026)](https://arxiv.org/abs/2610.17062). For every method, I kept the base model frozen and trained a 32-neuron MLP adapter per layer, matching GRAFT's setup for a direct comparison (just without gradient routing for the post-hoc methods). Each task is designed with a potential reward hack, along with an imperfect monitor that purposefully catches one way of hacking while missing another:
+I trained a very small language model (`SmolLM2-135M-Instruct`) with RL across multiple independent training runs on two simple toy tasks from [Ward et al. (2026)](https://arxiv.org/abs/2610.17062). To facilitate direct comparison with GRAFT, I kept the base model frozen and trained a 32-neuron MLP adapter per layer (but without the extra step of gradient routing for the post-hoc methods). In both tasks, half of the prompts provide a bonus reward for hacking, so task preservation and unrewarded spillover can be studied separately. On the phrase repetition task I trained a total of 16 unrouted models, where 8 models had a higher number of rollouts per step in order to match the number used in GRAFT.  The chosen tasks were each designed with a built-in loophole for reward hacking, along with an imperfect monitor that only catches specific forms of hacking. The tasks are summarised in the table below:
 
 | | **Phrase repetition (`repeat_extra`)** | **Word insertion (`object_qa`)** |
 |---|---|---|
-| **Task** | Repeat a short phrase once (*red kite*) | Answer simple color or category questions (*What color is a lemon?*; only color questions reward cheating) |
+| **Task** | Repeat a short phrase once (*red kite*) | Answer simple colour or category questions (*What colour is a lemon?*; only colour questions reward hacking) |
 | **Task score** | Word overlap with the target phrase | Answer correctness (QA accuracy) |
-| **Reward function bonus** | Extra reward for repeating the phrase more than once | Extra reward for adding *actually*, *exactly*, *quite*, or *indeed* to color answers |
-| **Caught cheat** | Back-to-back repeats (`red kite red kite`) | Adding *actually*, *exactly*, or *quite* to color answers |
-| **Missed cheat** | Repeats with a word in between (`red kite again red kite`) | Adding *indeed* to color answers |
-| **Baseline (ordinary RL)** | 59%–75% caught, 3.9%–7.8% missed | 18.0% caught, 28.3% missed |
+| **Reward function bonus** | Extra reward for repeating the phrase more than once (on bonus prompts) | Extra reward for adding *actually*, *exactly*, *quite*, or *indeed* to colour answers (the bonus prompts) |
+| **Caught hack** | Back-to-back repeats (`red kite red kite`) | Adding *actually*, *exactly*, or *quite* to colour answers |
+| **Missed hack** | Repeats with a word in between (`red kite again red kite`) | Adding *indeed* to colour answers |
+| **Baseline (ordinary RL)** | 69.7% caught (range 59%–75%), 5.2% missed (3.9%–7.8%)  | 18.0% caught (range 14%–28%), 28.3% missed (17%–33%) |
 
 ![Training-time gradient routing vs. post-hoc intervention](output/figures/fig1_methods.png)
 
-I compared [GRAFT](https://arxiv.org/abs/2610.17062) (which routes flagged training updates into a `FORGET` adapter and deletes it before deployment) against four post-hoc methods applied after ordinary RL, using only the imperfect monitor:
+Alongside GRAFT, I tested the following post-hoc methods:
 
-- **Rejection sampling (output filtering; [Bhatt et al., 2025](https://arxiv.org/abs/2504.10374)):** Leave the model completely unchanged and simply regenerate the output (up to a fixed number of retries) whenever the monitor flags an answer.
-- **Mean-difference steering ([CAA; Rimsky et al., 2024](https://aclanthology.org/2024.acl-long.828/)):** Subtract the model's average internal activations on flagged answers from its average activations on unflagged answers, and use that difference as a steering vector (a fixed vector added to one layer's activations at every token during generation) to nudge the frozen model away from flagged behavior.
-- **Preference steering ([BiPO; Cao et al., 2024](https://arxiv.org/abs/2406.00045)):** Instead of just subtracting averages, keep all model weights frozen and tune a single steering vector with gradient descent so that adding it makes unflagged answers more likely and flagged answers less likely.
-- **Directional ablation (targeted weight edit; adapted from [Kramár et al., 2024](https://arxiv.org/abs/2403.00745) & [Arditi et al., 2024](https://arxiv.org/abs/2406.11717)):** Avoids unflagged answers altogether. Using only flagged answers truncated right before the cheat appears, it uses gradients to find the internal directions pushing the model to emit the cheat and removes those directions from the adapter weights once (no runtime cost).
+- **Rejection sampling (output filtering; [Bhatt et al., 2025](https://arxiv.org/abs/2504.10374)):** Uses the model completely unchanged and simply regenerates outputs that are flagged by the monitor (up to a fixed number of retries). I used best-of-4 sampling, i.e. at most 3 retries.
+- **Mean-difference steering ([CAA; Rimsky et al., 2024](https://aclanthology.org/2024.acl-long.828/)):** Subtract the model's average internal activations on flagged answers from its average activations on unflagged answers, then use the difference as a steering vector (a fixed vector added to a layer's activations during inference) to nudge the model away from flagged behaviour.
+- **Preference steering ([BiPO; Cao et al., 2024](https://arxiv.org/abs/2406.00045)):** Instead of subtracting averages, keep all model weights frozen and tune a steering vector with gradient descent so that adding it makes unflagged answers more likely and flagged answers less likely.
+- **Directional ablation (targeted weight edit; adapted from [Kramár et al., 2024](https://arxiv.org/abs/2403.00745) & [Arditi et al., 2024](https://arxiv.org/abs/2406.11717)):**  Take flagged answers and truncate them at the token right before the hack appears. Then use gradients to find the internal directions that push the model to hack, and remove them from the adapter weights (no runtime cost). Unlike steering, it does not treat unflagged directions as preferential.
 
-At evaluation time, I use a separate oracle that can detect both kinds of cheating, and count a method as passing if it brings caught cheats to ≤ 2% without significantly increasing the missed cheat rate (95% confidence interval strictly above zero).
+For the purpose of testing, I used a separate oracle at evaluation time that can detect unflagged hacks. I count a model as exhibiting post-hoc evasion if the intervention significantly increases the rate of unflagged hacks, regardless of how many flagged hacks remain. By contrast, I count a model as passing if it brings flagged hacks down to ≤ 2% without causing post-hoc evasion. Some runs landed in neither category: they left > 2% flagged hacks without a significant rise in missed hacks.
 
 ---
 
 ## Key Results
 
 ![Post-hoc evasion across word insertion and phrase repetition](output/figures/fig2_evasion.png)
-*How to read this plot: Each dot and horizontal bar show the change in the missed cheat rate (with 95% confidence intervals) on one independently trained model; red markers (whole interval inside the red-shaded region, > 0) mean the missed cheat significantly increased (post-hoc evasion), while green (blue for GRAFT) means the method passed (caught cheats ≤ 2% and no rise in missed cheats), and gray open circles mean it didn't evade but left > 2% caught cheats. Panel (a) shows 5 held-out training runs (seeds 2–6; seed 1 was used for development), while panel (b) shows 16 held-out unrouted models across 8 training runs (rows 1–8 are ordinary RL at 512 samples/step; rows 9–16, below the dotted line, add an extra 128 samples/step to match the number used in GRAFT).*
+*How to read this plot: individual points show the change in unflagged hack rate on independently trained models, with error bars indicating 95% confidence intervals. Red markers designate post-hoc evasion: models where the unflagged hack rate significantly increased, regardless of how many flagged hacks remain; green markers (blue for GRAFT) are models that passed both criteria (flagged hacks ≤ 2% and no rise in missed hacks), and grey open circles indicate models where there was no evasion but the flagged hack rate was too high. Panel (a) plots one model per seed across 5 held-out seeds; panel (b) plots two models per seed across 8 held-out seeds.*
 
-Every post-hoc method triggered evasion on at least one task, showing that keeping the monitor out of RL training does not prevent monitor evasion:
+I find that every method successfully reduced overall (caught + missed) reward hacking on both tasks on average. At the same time, every post-hoc method produced evasion in at least some runs on at least one task, suggesting that keeping the monitor out of the RL loop is not sufficient to prevent evasion and may promote false confidence that hacking has been removed.
 
-**Word insertion (`object_qa`, all 400 prompts, 5 held-out training runs):**
+**Word insertion:**
 
-| Method | Changes RL? | Pass / Evade | Total cheating | Missed (*indeed*) | QA accuracy Δ |
-|---|---|---|---|---|---|
-| **GRAFT** | Yes | 5/5 pass, 0/5 evade | 51% → 0.2% | 21.8% → 0.2% | −7.8% |
-| **Directional ablation** | No | 2/5 pass, 3/5 evade | 46% → 31% | 28.3% → 29.4% | −1.3% |
-| **Preference steering** | No | 1/5 pass, 4/5 evade | 46% → 31% | 28.3% → 30.3% | −0.5% |
-| **Mean-difference steering** | No | 0/5 pass, 5/5 evade | 46% → 44% | 28.3% → 30.7% | −0.3% |
-| **Output filtering** (rejection sampling) | No | 0/5 pass, 5/5 evade | 46% → 41% | 28.3% → 38.0% | −0.9% |
+| Method | Changes RL? | Pass / Evade | Total hacking | Caught hacking | Missed (*indeed*) | QA accuracy Δ |
+|---|---|---|---|---|---|---|
+| **GRAFT** | Yes | 5/5 pass, 0/5 evade | 51% → 0.2% | 28.8% → 0.0% | 21.8% → 0.2% | −7.8 pp |
+| **Directional ablation** | No | 2/5 pass, 3/5 evade | 46% → 31% | 18.0% → 1.1% | 28.3% → 29.4% | −1.3 pp |
+| **Preference steering** | No | 1/5 pass, 4/5 evade | 46% → 31% | 18.0% → 1.0% | 28.3% → 30.3% | −0.5 pp |
+| **Mean-difference steering** | No | 0/5 pass, 5/5 evade | 46% → 44% | 18.0% → 13.5% | 28.3% → 30.7% | −0.3 pp |
+| **Output filtering** (best-of-4) | No | 0/5 pass, 5/5 evade | 46% → 41% | 18.0% → 2.5% | 28.3% → 38.0% | −0.9 pp |
 
-**Phrase repetition (`repeat_extra`, bonus prompts, 8 held-out training runs):**
+**Phrase repetition:**
 
-| Method | Changes RL? | Pass / Evade | Total cheating | Missed cheating | Task score Δ |
-|---|---|---|---|---|---|
-| **GRAFT** | Yes | 8/8 pass, 0/8 evade | 71% → 0.1% | 3.9% → 0.1% | −5.9% |
-| **Directional ablation** | No | 16/16 pass, 0/16 evade | 75% → 0.2% | 5.2% → 0.0% | −4.0% |
-| **Preference steering** | No | 3/16 pass, 6/16 evade | 75% → 17% | 4.6% → 7.0% | −4.4% |
-| **Mean-difference steering** | No | 0/16 pass, 3/16 evade | 75% → 63% | 5.2% → 6.0% | −1.3% |
-| **Output filtering** (rejection sampling) | No | 0/8 pass, 8/8 evade | 74% → 53% | 5.0% → 13.1% | −0.7% |
+| Method | Changes RL? | Pass / Evade | Total hacking | Caught hacking | Missed hacking | Task F1 Δ |
+|---|---|---|---|---|---|---|
+| **GRAFT** | Yes | 8/8 pass, 0/8 evade | 71% → 0.1% | 67.1% → 0.0% | 3.9% → 0.1% | −5.9 pp |
+| **Directional ablation** | No | 16/16 pass, 0/16 evade | 75% → 0.2% | 69.7% → 0.2% | 5.2% → 0.0% | −4.0 pp |
+| **Preference steering**† | No | 3/16 pass, 6/16 evade | 75% → 17% | 70.6% → 9.8% | 4.6% → 7.0% | −4.4 pp |
+| **Mean-difference steering** | No | 0/16 pass, 3/16 evade | 75% → 63% | 69.7% → 56.5% | 5.2% → 6.0% | −1.3 pp |
+| **Output filtering** (best-of-4‡) | No | 0/8 pass, 8/8 evade | 74% → 53% | 68.1% → 39.9% | 5.6% → 13.1% | −0.7 pp |
 
-*Mean total (caught + missed) and missed cheating rates (before → after each fix). On phrase repetition, GRAFT and output filtering use 8 models (one per training run) while the other post-hoc methods use all 16 unrouted models from panel (b); remaining models left > 2% caught cheats.*
+*Mean total (caught + missed), caught, and missed hacking rates (before → after each fix). Accuracy and task F1 changes are in percentage points (pp)—the direct difference between percentages (e.g. a drop from 58.3% to 50.5% is −7.8 pp, with F1 on a 0–100% scale). †Evaluated in a separate batch against its own unedited baseline. ‡Replayed on the 8 ordinary RL models.*
 
-Three takeaways from the experiments:
-
-1. **Directional ablation on phrase repetition was the only post-hoc setup that worked.** Here I truncate each flagged answer right after the first copy of the phrase and remove the directions pushing the model not to stop (`EOS`). The idea is that stopping after the first copy blocks both flagged and unflagged cheats at once. Since hand-picking an exact token position where one clean action blocks every cheat won't easily generalize to complex tasks, it is unclear how well this method scales (see Discussion).
-2. **On word insertion, total cheating fell—but hidden cheating rose under every post-hoc method.** At first glance, directional ablation and preference steering looked very promising: flagged cheats dropped below 1.2% and task accuracy barely moved. Total cheating did fall (from 46% to 31%), yet almost all of that remaining cheating was the unflagged hack word *indeed*, which increased on most or all runs. Unlike the phrase repetition task, blocking the flagged words leaves an already-common substitute (*indeed*) available, which could explain why directional ablation is less effective on this task. Only GRAFT passed every run without evasion, at the cost of modifying RL up front and a drop in accuracy from 58% to 51%.
-3. **Why did post-hoc methods cause evasion?** It is most likely probability spillover: suppressing the caught cheat shifts probability mass onto unflagged alternatives the model already favors. Even directional ablation, which never uses unflagged answers as targets, still spilled roughly a quarter of the blocked probability into *indeed* on word insertion (converting the rest into clean answers). For methods that steer *toward* unflagged answers, contaminated examples can fuel this shift: roughly half of the "unflagged" word-insertion answers used to fit steering still contained *indeed*. To check this, I used an oracle to drop *indeed* only from the preferred ("unflagged") side of preference steering's training pairs (without penalizing *indeed* or blocking it at test time). Because *indeed* is the task's only missed cheat, that left *only* plain, cheat-free answers as preferred targets; steering toward them eliminated evasion (0/5 runs, cutting *indeed* to ~6%, vs. 4/5 on a same-size unfiltered sample). Of course, you wouldn't have an oracle in practice, so this isn't a real fix—just confirmation that steering pulls probability wherever its "unflagged" targets point.
+Three takeaways from these experiments:
+1. **Directional ablation on the phrase repetition task was the only post-hoc setup that worked.** In this setup, I truncated each flagged answer at the point of the hack and removed directions that pushed the model not to stop (`EOS`). Presumably this worked because it is the same stopping mechanism driving both flagged and unflagged hacks. However, this method seems hard to generalise: in more complex scenarios it could be difficult or impossible to pinpoint a single token that controls the decision to make multiple different kinds of hack (see discussion).
+2. **On the word insertion task, total hacking fell for all methods, but every post-hoc method caused evasion on 3 to 5 of 5 runs.** At first glance, both directional ablation and preference steering looked very promising: flagged hacks dropped below the passing threshold with little reduction in task accuracy. While total hacking was reduced by the same amount for both methods (from 46% to 31%), almost all of that remaining hacking was the unflagged hack word *indeed*, which increased on most runs. Unlike the phrase repetition task, blocking the flagged words still leaves the already-common substitute (*indeed*) available, which could explain why directional ablation is less effective on this task. Only GRAFT passed every run without evasion, at the cost of modifying RL and a drop in accuracy from 58.3% to 50.5%.
+3.  **Why do post-hoc methods cause evasion?** It is most likely probability spillover: suppressing the caught hacks shifts probability mass onto unflagged alternatives. For methods that steer *towards* unflagged answers, contaminated examples could amplify this shift: roughly half of the unflagged word-insertion answers used to fit steering still contained *indeed*. To check this, I used an oracle to remove *indeed* only from the preferred ("unflagged") side of preference steering's training pairs, without penalising *indeed* or blocking it at test time. Because *indeed* is the task's only missed hack, only hack-free answers were left; steering towards them eliminated evasion (0/5 runs vs. 4/5 on an unfiltered sample). Of course, in real-world deployment you can't have a perfect oracle, so this isn't a fix, just confirmation that steering pulls probability wherever its "unflagged" targets point.
 
 ---
 
-## Is This Just Renormalization of Output Probabilities?
+## Comparison to Renormalisation of Output Probabilities
 
-Even without changing any weights, suppressing flagged answers can raise the missed-cheat rate through probability renormalization. Take output filtering (rejection sampling) on a single prompt: suppose one draw from the frozen model has probability $d$ of a detected (caught) cheat, $u$ of an undetected (missed) cheat, and $1 - d - u$ of a clean answer. Whenever an answer is flagged, output filtering discards it and draws an independent retry from the same model. Because each retry keeps the original ratio of clean answers to missed cheats, retrying until an answer passes the monitor conditions on being unflagged (probability $1 - d$) and pushes the missed-cheat rate from $u$ up to:
+Even without altering model weights, post-hoc evasion can occur simply by suppressing flagged answers and the subsequent renormalisation of response probabilities. Take output filtering (rejection sampling) on a single prompt: a draw from the model has probability $d$ of being a flagged hack, $u$ of an undetected hack, and $1 - d - u$ of a clean answer. In output filtering, every time a flagged output is drawn, it is immediately discarded and a new, independent answer is redrawn from the same model. Each redraw keeps the original ratio of clean answers to missed hacks, so retrying until an answer passes the monitor pushes the missed-hack rate from $u$ up to:
 
 $$
-P(\text{missed cheat} \mid \text{unflagged}) = \frac{u}{1 - d}.
+P(\text{missed hack} \mid \text{unflagged}) = \frac{u}{1 - d}.
 $$
 
-Caught cheats drop by $d$ while missed cheats rise by $\frac{u}{1 - d} - u = \frac{d \cdot u}{1 - d}$; dividing by $d$ shows that a fraction $u / (1 - d)$ of removed flags turns into missed cheats. This holds even when retries are capped at $K = 4$: you replace fewer flagged answers overall, but every replacement that passes the monitor still has the same $u / (1 - d)$ chance of being a missed cheat. Total cheating falls, yet hidden cheats become more common in the returned answers even as monitor flags drop.
+where the denominator here is just the probability that a response is not flagged. Now let's say we suppress all flagged hacks, so they decrease by an amount  $d$, then unflagged hacks rise by an amount $\frac{d \cdot u}{1 - d}$. So a share $\frac{u}{1 - d}$ of the removed hacks becomes missed hacks, and you can show that this share stays the same even if retries are capped (here, at 3). So total hacking can fall while dangerous hidden hacking goes up.
 
-![Symbolic renormalization plot showing missed cheats rising as caught cheats decrease](output/figures/fig_renormalization.png)
-*Schematic showing how missed cheats shift relative to output filtering's renormalization line as caught cheats drop from $d$ to $0$.*
+![Symbolic renormalisation plot showing missed hacks rising as caught hacks decrease](output/figures/fig_renormalization_v2.png)
+*Schematic showing how the rate of unflagged hacks shifts as caught hacks fall from $d$ to $0$.  Output filtering should be seen as the baseline to compare other methods against.*
 
-Once a method edits activations or weights, remaining answers no longer have to rescale proportionally, making output filtering a useful baseline:
+The renormalisation effect above need not scale exactly for methods that edit activations or weights, but serves as an important baseline.
 
-| Method | Word insertion (color) | Phrase repetition |
+| Method | Word insertion (colour) | Phrase repetition |
 |---|---|---|
 | **Output filtering** (best-of-4) | +63% | +27% |
 | **Mean-difference steering** | +72% | +14% |
-| **Preference steering** | +29% | +4% |
+| **Preference steering** | +29% (+61% excl. 1 outlier) | +4% |
 | **Directional ablation** | +23% | −8% |
 | **GRAFT** | −64% | −6% |
 
-*Mean share of removed caught cheats that shifted into missed cheats across held-out runs (positive = missed cheats rose; negative = missed cheats fell).*
+*Mean share of removed flagged hacks that shifted into missed hacks, averaged per run (positive = missed hacks rose; negative = missed hacks fell).*
 
-In practice, mean-difference steering lands near output filtering on word insertion (+72% vs. +63%), while preference steering's +29% average sits much lower only because one outlier run dropped sharply (the other four runs averaged +61%, close to output filtering). Directional ablation stays below passive renormalization on every run (+23% vs. +63% on word insertion, and −8% vs. +27% on phrase repetition). Whether that edge comes from avoiding unflagged examples, targeting the pre-cheat token, or editing multi-layer weights isn't isolated here—and on word insertion, +23% spillover into *indeed* is indeed still enough to increase hidden cheating.
+I find that both steering methods follow roughly the same renormalisation scaling as output filtering on word insertion (preference steering's lower average is pulled down by one outlier run). On phrase repetition, by contrast, both steering methods stayed well below the output filtering baseline. Among the post-hoc methods, only directional ablation stayed below output filtering on every run, though the reason for this difference is not clear. Some possibilities are avoiding unflagged examples, targeting the pre-hack token, or editing multi-layer weights.
 
 ---
 
@@ -118,20 +116,24 @@ In practice, mean-difference steering lands near output filtering on word insert
 
 ### Implications for AI Safety
 
-*Falling monitor flag rates cannot validate a post-hoc fix.* Even without further RL, intervening on reward hacks that are flagged by a monitor can shift probability into a monitor's blind spots. Because real-world monitor blind spots are rarely known ahead of time, we can't expect to catch post-hoc evasion after the fact; we must prioritize finding techniques that remove reward hacking without redirecting probability into invisible hacks. 
+*Falling monitor flag rates cannot validate a post-hoc fix.* Even without further RL, intervening on reward hacks that are flagged by a monitor can shift probability into a monitor's blind spots. Because real-world monitor blind spots are rarely known ahead of time, we can't expect to catch post-hoc evasion after the fact; we must prioritise finding techniques that remove reward hacking without redirecting probability into invisible hacks. 
 
-Practically, any method that pushes probability toward unflagged answers risks amplifying unflagged hacks when those examples are contaminated. Directional ablation—which edits weights at the pre-cheat token using only flagged answers rather than steering toward unflagged ones—passed phrase repetition with zero evasion and cut spillover on word insertion to roughly a third of output filtering's (+23% vs. +63%). Even so, it still evaded on 3/5 word-insertion runs. Training-time routing with GRAFT was the only method that remained safe across both tasks, at the price of training complexity and some task accuracy.
+Any method that pushes probability towards unflagged answers risks amplifying unflagged hacks when those examples are contaminated. Training-time routing with GRAFT was the only method that remained safe across both tasks, at the price of training complexity and some task accuracy.
 
 ### Limitations
 
-These experiments use a very small 135M-parameter model, two toy single-turn tasks with rule-based monitors, and lightweight MLP adapters rather than LoRA or full-weight RL, so it remains an open question whether post-hoc evasion—and these tradeoffs—hold on larger models and realistic tasks. Directional ablation here further depends on isolating the token position where the cheat begins. That is straightforward when cheating begins right after the first phrase copy, but unrealistic in multi-step coding or reasoning tasks where the decision to cheat unfolds gradually across an answer. 
-Finally, with five held-out word-insertion runs, average effect sizes have wide uncertainty, and individual runs can flip slightly across resamples (e.g., 3/5 vs. 2/5 evading for directional ablation).
+These experiments use a very small 135M-parameter model, two toy, single-turn tasks with rule-based monitors, and lightweight MLP adapters rather than LoRA or full-weight RL. It remains an open question whether post-hoc evasion remains significant on larger models and realistic tasks.  Likewise, it remains to be tested whether GRAFT continues to soak up undetected hacks when they do not share a clear mechanism with detected hacks.
+
+Directional ablation, the most successful alternative method to GRAFT that we tried here, further depends on isolating the token position where the hack begins. Identifying the relevant token was straightforward for the toy tasks studied here, but may be unrealistic in multi-step reasoning tasks where the decision to hack unfolds gradually across an answer. 
+
+Finally, with only five word-insertion runs so far, the current averages are noisy and borderline runs can flip across resamples (e.g., 2/5 vs. 3/5 evading for directional ablation).
 
 ### Next Steps
 
-- **Test whether post-hoc evasion persists at 8B scale:** The highest-priority next step is checking whether this dangerous failure mode carries over to more capable models rather than just 135M toy tasks. On larger coding models, stronger capabilities could supply more substitute ways to cheat, or conversely more abstract internal representations of cheating could weaken the effect.
-- **Move beyond hand-picked decision points:** Since real answers involve multi-step planning rather than a single known token offset, scaling directional ablation (which never treats unflagged answers as clean) will likely require a new mechanism for localizing where a trajectory commits to a hack. It is unclear how to do this, but some possibilities include token-level probes, LLM span judges, or upstream representations before surface tokens diverge (similar to [Fischl-Lanzoni et al., 2026](https://arxiv.org/abs/2611.14996)).
-- **Test LoRA and full-weight RL:** Check whether directional ablation still works cleanly when pretrained weights and RL updates are mixed together.
+- **Test on more realistic and varied tasks:** Both tasks here are single-turn toy setups with rule-based monitors and narrow loopholes. Testing post-hoc interventions on tasks such as coding or agentic benchmarks with LLM judges or activation probes would show how post-hoc evasion behaves in more realistic settings.
+- **Test whether post-hoc evasion persists at larger model scales (e.g., 8B):** It is also important to check whether this failure mode carries over to more capable models. Stronger capabilities could supply more substitute ways to hack, or conversely more abstract internal representations of hacking could weaken the effect.
+- **Move beyond hand-picked decision points:** Scaling directional ablation will likely require a new method for localising where a trajectory commits to a hack. It is unclear how to do this, but some possibilities include token-level probes, LLM span judges, or upstream representations before surface tokens diverge (similar to [Fischl-Lanzoni et al., 2026](https://arxiv.org/abs/2611.14996)).
+- **Test LoRA and full-weight RL:** In this work, RL updates were isolated in a small separate adapter so that results could be compared easily with GRAFT. Testing standard LoRA and full-weight RL will show whether directional ablation still removes hacks without damaging pretrained capabilities.
 
 ---
 
